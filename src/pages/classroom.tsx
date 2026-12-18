@@ -601,7 +601,7 @@ export default function ClassroomPage() {
               <Upload className="mx-auto mb-3 text-blue-500" size={30}/>
               <p className="font-semibold">{material ? "Replace uploaded material" : "Drop your material here"}</p>
               <p className="mt-1 text-xs opacity-60">or browse files from your device</p>
-              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv" className="hidden" onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFile(event.target.files?.[0])}/>
+              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv" className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFile(event.target.files?.[0])}/>
             </div>
             {material && <div className="rounded-2xl border p-4" style={{ borderColor: "var(--border)" }}>
               <div className="flex items-start gap-3">
