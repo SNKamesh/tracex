@@ -29,7 +29,8 @@ export default function RLCResonanceSimulation({ spec, onCommit }: Props) {
   const omega0 = 2 * Math.PI * resonanceHz;
   const qualityFactor = (omega0 * L) / resistance;
   const bandwidthHz = resistance / (2 * Math.PI * L);
-  const omega = 2 * Math.PI * frequency;
+  const safeFrequency = clamp(frequency, Math.max(0.1, resonanceHz * 0.1), Math.max(1, resonanceHz * 3));
+  const omega = 2 * Math.PI * safeFrequency;
   const reactance = omega * L - 1 / (omega * C);
   const impedance = Math.sqrt(resistance * resistance + reactance * reactance);
   const currentAmps = voltage / impedance;
@@ -54,7 +55,7 @@ export default function RLCResonanceSimulation({ spec, onCommit }: Props) {
       inductanceMilliHenries: inductance,
       capacitanceMicrofarads: capacitance,
       inputVoltage: voltage,
-      frequencyHz: frequency,
+      frequencyHz: safeFrequency,
     });
   }
 
@@ -97,7 +98,7 @@ export default function RLCResonanceSimulation({ spec, onCommit }: Props) {
             <input aria-label="Supply voltage" type="range" min="0.5" max="24" step="0.5" value={voltage} onChange={(event) => setVoltage(Number(event.target.value))} className="w-full accent-violet-700"/>
           </label>
           <label className="block">
-            <span className="mb-1 flex justify-between text-xs font-semibold"><span>Excitation frequency</span><span className="font-mono text-violet-700">{frequency.toFixed(2)} Hz</span></span>
+            <span className="mb-1 flex justify-between text-xs font-semibold"><span>Excitation frequency</span><span className="font-mono text-violet-700">{safeFrequency.toFixed(2)} Hz</span></span>
             <input aria-label="Excitation frequency in hertz" type="range" min={Math.max(0.1, resonanceHz * 0.1)} max={Math.max(1, resonanceHz * 3)} step={Math.max(0.1, resonanceHz / 500)} value={clamp(frequency, Math.max(0.1, resonanceHz * 0.1), Math.max(1, resonanceHz * 3))} onChange={(event) => setFrequency(Number(event.target.value))} className="w-full accent-violet-700"/>
           </label>
         </div>
