@@ -142,7 +142,7 @@ export async function extractMaterial(file: File): Promise<ExtractedMaterial> {
   if (file.size > limitMb * 1024 * 1024) throw new Error(file.name + " exceeds its " + limitMb + " MB per-file limit.");
   if (["txt", "md", "csv", "srt", "vtt"].includes(ext)) {
     let raw = await file.text();
-    if (ext === "srt" || ext === "vtt") raw = raw.replace(/^WEBVTT[^\\n]*\\n/i, "").replace(/^\\s*\\d+\\s*\\n/gm, "").replace(/^\\s*\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}\\s+-->.*\\n/gm, "").replace(/^\\s*\\d{2}:\\d{2}\\.\\d{3}\\s+-->.*\\n/gm, "").replace(/<[^>]+>/g, " ");
+    if (ext === "srt" || ext === "vtt") raw = raw.replace(/^WEBVTT[^\n]*\n/i, "").replace(/^\s*\d+\s*\n/gm, "").replace(/^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->.*\n/gm, "").replace(/^\s*\d{2}:\d{2}\.\d{3}\s+-->.*\n/gm, "").replace(/<[^>]+>/g, " ");
     const text = cleanText(raw).slice(0, MAX_TEXT_CHARS);
     if (!text) throw new Error("This file appears to be empty.");
     return { name: file.name, kind: ext.toUpperCase(), text, pagesOrSlides: 1 };
@@ -209,7 +209,7 @@ export async function askLocalModel(model: string, prompt: string, json = false)
 
 function parsePlan(raw: string, material: ExtractedMaterial): LessonPlan | null {
   try {
-    const cleaned = raw.replace(new RegExp("^\\s{0,3}" + String.fromCharCode(96, 96, 96) + "(?:json)?\\s*", "i"), "").replace(new RegExp("\\s*" + String.fromCharCode(96, 96, 96) + "\\s*$"), "");
+    const cleaned = raw.replace(new RegExp("^\s{0,3}" + String.fromCharCode(96, 96, 96) + "(?:json)?\s*", "i"), "").replace(new RegExp("\s*" + String.fromCharCode(96, 96, 96) + "\s*$"), "");
     const parsed = JSON.parse(cleaned);
     if (!Array.isArray(parsed.steps) || !parsed.steps.length) return null;
     const steps: LessonStep[] = parsed.steps.slice(0, 12).map((step: any, index: number) => ({
