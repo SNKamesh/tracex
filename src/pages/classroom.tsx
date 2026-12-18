@@ -150,6 +150,7 @@ export default function ClassroomPage() {
   const [connection, setConnection] = useState<"unknown" | "connected" | "offline">("unknown");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [writingStyle, setWritingStyle] = useState("natural");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -361,6 +362,7 @@ export default function ClassroomPage() {
     const files = Array.from(fileList || []);
     if (!files.length) return;
     setBusy(true);
+    setUploadProgress(2);
     setStatus("Checking " + files.length + " selected file(s)…");
     setPlan(null);
     setAnswer("");
@@ -371,12 +373,18 @@ export default function ClassroomPage() {
       if (totalBytes > CLASSROOM_LIMITS.totalBytes) throw new Error("Combined files exceed the 1 GB total selection limit.");
       const extracted: ExtractedMaterial[] = [];
       for (const file of files) {
-        setStatus("Processing " + file.name + " (" + (extracted.length + 1) + "/" + files.length + ")…");
-        extracted.push(await extractMaterial(file));
+        const fileIndex = extracted.length;
+        const start = Math.round((fileIndex / files.length) * 90);
+        const span = 90 / files.length;
+        setUploadProgress(Math.max(5, start + 5));
+        setStatus("Processing " + file.name + " (" + (fileIndex + 1) + "/" + files.length + ")…");
+        extracted.push(await extractMaterial(file, (percent) => setUploadProgress(Math.min(98, Math.round(start + (percent / 100) * span))));
+        setUploadProgress(Math.min(98, Math.round(start + span)));
       }
       const combined = extracted.map((item) => "SOURCE: " + item.name + " [" + item.kind + "]\\n\\n" + item.text).join("\\n\\n--- NEXT SOURCE ---\\n\\n").slice(0, CLASSROOM_LIMITS.extractedCharacters);
       if (!combined.trim()) throw new Error("No readable content was extracted.");
       setMaterial({ name: files.length === 1 ? files[0].name : files.length + " source files", kind: files.length === 1 ? extracted[0].kind : "Combined material", text: combined, pagesOrSlides: extracted.reduce((sum, item) => sum + item.pagesOrSlides, 0) });
+      setUploadProgress(100);
       setStatus("Processed " + files.length + " file(s). Combined source: " + combined.length.toLocaleString() + " characters. Original files stay on this device.");
     } catch (error) {
       setMaterial(null);
@@ -384,6 +392,7 @@ export default function ClassroomPage() {
     } finally {
       setBusy(false);
       if (fileInput.current) fileInput.current.value = "";
+      window.setTimeout(() => setUploadProgress(null), 1800);
     }
   }
 
@@ -614,6 +623,10 @@ export default function ClassroomPage() {
               <p className="mt-1 text-xs opacity-60">or browse files from your device</p>
               <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.srt,.vtt,.mp4,.mov,.m4v,.webm,.mp3,.wav,.m4a" multiple className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFiles(event.target.files || undefined)}/>
             </div>
+            {uploadProgress !== null && <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3" role="status" aria-live="polite">
+              <div className="mb-2 flex items-center justify-between text-xs font-medium"><span>{busy ? "Reading your material…" : "Upload complete"}</span><span className="tabular-nums">{uploadProgress}%</span></div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-500/15"><div className="h-full rounded-full bg-blue-500 transition-[width] duration-300" style={{ width: uploadProgress + "%" }}/></div>
+            </div>}
             {status && <p role="status" aria-live="polite" className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs leading-5">{status}</p>}
             {material && <div className="rounded-2xl border p-4" style={{ borderColor: "var(--border)" }}>
               <div className="flex items-start gap-3">
