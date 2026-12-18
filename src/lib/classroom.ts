@@ -35,7 +35,7 @@ export const CLASSROOM_LIMITS = {
   extractedCharacters: 300_000,
 } as const;
 const MAX_TEXT_CHARS = 100_000;
-const MEDIA_SERVICE_URL = "http://127.0.0.1:8765";
+const MEDIA_SERVICE_URL = "http://127.0.0.1:8000";
 const OLLAMA_URL = "http://127.0.0.1:11434";
 
 function extensionOf(name: string): string { return name.split(".").pop()?.toLowerCase() || ""; }
@@ -130,7 +130,7 @@ async function extractDocx(file: File): Promise<ExtractedMaterial> {
   return { name: file.name, kind: "Word document", text: text.slice(0, MAX_TEXT_CHARS), pagesOrSlides: 1 };
 }
 
-export async function extractMaterial(file: File): Promise<ExtractedMaterial> {
+export async function extractMaterial(file: File, onProgress?: (percent: number) => void): Promise<ExtractedMaterial> {
   const ext = extensionOf(file.name);
   const limitMb = ext === "pdf" ? CLASSROOM_LIMITS.perFile.pdf
     : ext === "pptx" ? CLASSROOM_LIMITS.perFile.pptx
@@ -151,31 +151,41 @@ export async function extractMaterial(file: File): Promise<ExtractedMaterial> {
     try { return await extractPdf(file); }
     catch (error) {
       if (!(error instanceof Error) || !/No selectable text found/.test(error.message)) throw error;
-      return transcribeLocalMedia(file, "ocr");
+      return transcribeLocalMedia(file, "ocr", onProgress);
     }
   }
   if (ext === "pptx") return extractPptx(file);
   if (ext === "docx") return extractDocx(file);
   if (ext === "ppt") throw new Error("Legacy .ppt files are not supported. Save the presentation as .pptx and upload it again.");
-  return transcribeLocalMedia(file, "transcribe");
+  return transcribeLocalMedia(file, "transcribe", onProgress);
 }
 
-async function transcribeLocalMedia(file: File, mode: "ocr" | "transcribe"): Promise<ExtractedMaterial> {
+async function transcribeLocalMedia(file: File, mode: "ocr" | "transcribe", onProgress?: (percent: number) => void): Promise<ExtractedMaterial> {
   const form = new FormData();
   form.append("file", file);
-  let response: Response;
-  try {
-    response = await fetch(MEDIA_SERVICE_URL + (mode === "ocr" ? "/ocr" : "/transcribe"), { method: "POST", body: form });
-  } catch {
-    throw new Error(mode === "ocr"
-      ? "This PDF is scanned. Install and start the optional TraceX local media service with Tesseract OCR to read scanned pages."
-      : "Media transcription needs the optional TraceX local media service. Start it with faster-whisper installed, then retry this file.");
-  }
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(typeof detail.detail === "string" ? detail.detail : "Local media processing failed (HTTP " + response.status + ").");
-  }
-  const data = await response.json();
+  const endpoint = MEDIA_SERVICE_URL + (mode === "ocr" ? "/ocr" : "/transcribe");
+  const data = await new Promise<any>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", endpoint);
+    request.responseType = "json";
+    request.timeout = 10 * 60 * 1000;
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.min(85, Math.round((event.loaded / event.total) * 85)));
+    };
+    request.upload.onload = () => onProgress?.(90);
+    request.onload = () => {
+      const body = request.response || (() => { try { return JSON.parse(request.responseText); } catch { return {}; } })();
+      if (request.status < 200 || request.status >= 300) {
+        reject(new Error(typeof body.detail === "string" ? body.detail : "Local media processing failed (HTTP " + request.status + ")."));
+        return;
+      }
+      onProgress?.(98);
+      resolve(body);
+    };
+    request.onerror = () => reject(new Error("Cannot reach the TraceX local media service at " + endpoint + ". Keep the local server running and allow this deployment origin in TRACEX_ALLOWED_ORIGINS."));
+    request.ontimeout = () => reject(new Error("Local media processing timed out. Try a shorter file."));
+    request.send(form);
+  });
   if (typeof data.text !== "string" || !data.text.trim()) throw new Error("No readable text or speech was detected in " + file.name + ".");
   return { name: file.name, kind: mode === "ocr" ? "PDF · OCR" : "Media transcript", text: cleanText(data.text).slice(0, MAX_TEXT_CHARS), pagesOrSlides: Number(data.pages || 1) };
 }
