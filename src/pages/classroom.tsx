@@ -603,6 +603,7 @@ export default function ClassroomPage() {
               <p className="mt-1 text-xs opacity-60">or browse files from your device</p>
               <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv" className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFile(event.target.files?.[0])}/>
             </div>
+            {status && <p role="status" aria-live="polite" className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs leading-5">{status}</p>}
             {material && <div className="rounded-2xl border p-4" style={{ borderColor: "var(--border)" }}>
               <div className="flex items-start gap-3">
                 <FileText className="mt-1 shrink-0 text-blue-500" size={20}/>
