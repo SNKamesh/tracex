@@ -96,7 +96,7 @@ function WaveformDiagram({ waveform }: { waveform: NonNullable<LessonStep["wavef
   );
 }
 
-function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
+function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; styleId: string; onSimulationCommit?: (spec: SimulationSpec) => void }) {
   const style = WRITING_STYLES.find((item) => item.id === styleId) || WRITING_STYLES[0];
   return (
     <div className="classroom-board min-h-[520px] rounded-2xl border border-slate-200 bg-[#fffefa] p-6 text-slate-900 shadow-xl sm:p-10">
@@ -116,7 +116,7 @@ function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
         </div>}
       </div>
-      {step.simulation && <EngineeringSimulation spec={step.simulation}/>}
+      {step.simulation && <EngineeringSimulation spec={step.simulation} onCommit={onSimulationCommit}/>}
       {step.diagramNodes && step.diagramNodes.length > 1 && <div className="my-7 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-4 text-center text-xs font-bold uppercase tracking-widest text-slate-500">Concept diagram</div>
         <Diagram nodes={step.diagramNodes}/>
@@ -393,7 +393,8 @@ export default function ClassroomPage() {
       // Keep the existing deterministic line-coding renderer; do not ask the model to guess waveforms.
       const doubtNumber = plan.steps.filter((step) => step.title.startsWith("Doubt ")).length + 1;
       const waveformSteps = createWaveformDoubtSteps(material, asked, doubtNumber);
-      if (waveformSteps) {
+      const explicitlyEditingSlide = /\b(current|existing|this) slide\b|\b(edit|update|modify|replace)\b/i.test(asked);
+      if (waveformSteps && !explicitlyEditingSlide) {
         const insertAt = stepIndex + 1;
         setPlan((existing) => {
           if (!existing) return existing;
@@ -688,7 +689,7 @@ export default function ClassroomPage() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={autoAdvance} onChange={(event) => setAutoAdvance(event.target.checked)}/> Auto-advance</label>
         </div>}
         <main className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle}/></div></section>
+          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle} onSimulationCommit={(spec) => setPlan((existing) => existing ? { ...existing, steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step) } : existing)}/></div></section>
           <aside className="flex min-h-0 flex-col border-l border-white/10 bg-[#101a2b]">
             <div className="border-b border-white/10 p-4">
               <p className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">Lesson progress</p>

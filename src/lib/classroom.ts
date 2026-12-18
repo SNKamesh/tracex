@@ -413,18 +413,12 @@ export async function runClassroomAgent(
     "For step use {title, explanation, boardPoints, equation?, diagramNodes?, example?, checkQuestion?}. For simulation use {kind, title, resistanceOhms, capacitanceMicrofarads, inputVoltage, frequencyHz}.",
     "A short, useful reply is required. For answer/clarify, put the full answer or clarification in reply. If uncertain about target slide or simulation topic, clarify first.",
     "LESSON: " + plan.title + " / " + plan.subject,
-    "SLIDE OUTLINE:
-" + outline,
-    "CURRENT SLIDE:
-" + (current ? current.title + "
-" + current.explanation.slice(0, 1400) : "No current slide"),
-    "USER REQUEST:
-" + question.slice(0, 1200),
-    "UPLOADED SOURCE (excerpt):
-" + material.text.slice(0, 8500),
-  ].join("
-
-");
+    "SLIDE OUTLINE:\n" + outline,
+    "CURRENT SLIDE:\n" + (current ? current.title + "\n" + current.explanation.slice(0, 1400) : "No current slide"),
+    "CURRENT SIMULATION:\n" + (current?.simulation ? JSON.stringify(current.simulation) : "No simulation on current slide"),
+    "USER REQUEST:\n" + question.slice(0, 1200),
+    "UPLOADED SOURCE (excerpt):\n" + material.text.slice(0, 8500),
+  ].join("\n\n");
 
   const raw = await askSelectedModel(model, prompt, true, provider);
   const parsed = extractAgentJson(raw);

@@ -3,13 +3,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { SimulationSpec } from "@/lib/classroom";
 
-type Props = { spec: SimulationSpec };
+type Props = { spec: SimulationSpec; onCommit?: (spec: SimulationSpec) => void };
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-export default function EngineeringSimulation({ spec }: Props) {
+export default function EngineeringSimulation({ spec, onCommit }: Props) {
   const [resistance, setResistance] = useState(spec.resistanceOhms);
   const [capacitance, setCapacitance] = useState(spec.capacitanceMicrofarads);
   const [voltage, setVoltage] = useState(spec.inputVoltage);
@@ -68,7 +68,7 @@ export default function EngineeringSimulation({ spec }: Props) {
           <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700">Interactive engineering simulation</p>
           <h3 className="mt-1 text-base font-bold text-blue-950">{spec.title}</h3>
         </div>
-        <button type="button" onClick={reset} className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100">Reset parameters</button>
+        <div className="flex items-center gap-2"><button type="button" onClick={() => onCommit?.({ ...spec, resistanceOhms: resistance, capacitanceMicrofarads: capacitance, inputVoltage: voltage, frequencyHz: frequency })} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">Save settings to slide</button><button type="button" onClick={reset} className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100">Reset</button></div>
       </div>
       <div className="grid gap-5 p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)]">
         <div className="space-y-4">
