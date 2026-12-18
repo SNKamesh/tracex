@@ -28,8 +28,15 @@ export type LessonStep = {
 export type LessonPlan = { title: string; subject: string; steps: LessonStep[]; source: "ollama" | "chrome-ai" };
 export type ExtractedMaterial = { name: string; kind: string; text: string; pagesOrSlides: number };
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const CLASSROOM_LIMITS = {
+  perFile: { pdf: 30, pptx: 25, docx: 25, text: 10, transcript: 10, video: 500 },
+  totalFiles: 20,
+  totalBytes: 1024 * 1024 * 1024,
+  extractedCharacters: 300_000,
+} as const;
+const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
+const MEDIA_SERVICE_URL = "http://127.0.0.1:8765";
 const OLLAMA_URL = "http://127.0.0.1:11434";
 
 function extensionOf(name: string): string { return name.split(".").pop()?.toLowerCase() || ""; }
@@ -125,18 +132,53 @@ async function extractDocx(file: File): Promise<ExtractedMaterial> {
 }
 
 export async function extractMaterial(file: File): Promise<ExtractedMaterial> {
-  if (file.size > MAX_FILE_BYTES) throw new Error("Please upload a file smaller than 20 MB.");
   const ext = extensionOf(file.name);
-  if (["txt", "md", "csv"].includes(ext)) {
-    const text = cleanText(await file.text()).slice(0, MAX_TEXT_CHARS);
+  const limitMb = ext === "pdf" ? CLASSROOM_LIMITS.perFile.pdf
+    : ext === "pptx" ? CLASSROOM_LIMITS.perFile.pptx
+      : ext === "docx" ? CLASSROOM_LIMITS.perFile.docx
+        : ["txt", "md", "csv"].includes(ext) ? CLASSROOM_LIMITS.perFile.text
+          : ["srt", "vtt"].includes(ext) ? CLASSROOM_LIMITS.perFile.transcript
+            : ["mp4", "mov", "m4v", "webm", "mp3", "wav", "m4a"].includes(ext) ? CLASSROOM_LIMITS.perFile.video : 0;
+  if (!limitMb) throw new Error("Unsupported file type: ." + ext + ". Supported: PDF, PPTX, DOCX, TXT, MD, CSV, SRT, VTT, MP4, MOV, WEBM, MP3, WAV and M4A.");
+  if (file.size > limitMb * 1024 * 1024) throw new Error(file.name + " exceeds its " + limitMb + " MB per-file limit.");
+  if (["txt", "md", "csv", "srt", "vtt"].includes(ext)) {
+    let raw = await file.text();
+    if (ext === "srt" || ext === "vtt") raw = raw.replace(/^WEBVTT[^\\n]*\\n/i, "").replace(/^\\s*\\d+\\s*\\n/gm, "").replace(/^\\s*\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}\\s+-->.*\\n/gm, "").replace(/^\\s*\\d{2}:\\d{2}\\.\\d{3}\\s+-->.*\\n/gm, "").replace(/<[^>]+>/g, " ");
+    const text = cleanText(raw).slice(0, MAX_TEXT_CHARS);
     if (!text) throw new Error("This file appears to be empty.");
     return { name: file.name, kind: ext.toUpperCase(), text, pagesOrSlides: 1 };
   }
-  if (ext === "pdf") return extractPdf(file);
+  if (ext === "pdf") {
+    try { return await extractPdf(file); }
+    catch (error) {
+      if (!(error instanceof Error) || !/No selectable text found/.test(error.message)) throw error;
+      return transcribeLocalMedia(file, "ocr");
+    }
+  }
   if (ext === "pptx") return extractPptx(file);
   if (ext === "docx") return extractDocx(file);
   if (ext === "ppt") throw new Error("Legacy .ppt files are not supported. Save the presentation as .pptx and upload it again.");
-  throw new Error("Supported formats: PDF, PPTX, DOCX, TXT, MD and CSV.");
+  return transcribeLocalMedia(file, "transcribe");
+}
+
+async function transcribeLocalMedia(file: File, mode: "ocr" | "transcribe"): Promise<ExtractedMaterial> {
+  const form = new FormData();
+  form.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(MEDIA_SERVICE_URL + (mode === "ocr" ? "/ocr" : "/transcribe"), { method: "POST", body: form });
+  } catch {
+    throw new Error(mode === "ocr"
+      ? "This PDF is scanned. Install and start the optional TraceX local media service with Tesseract OCR to read scanned pages."
+      : "Media transcription needs the optional TraceX local media service. Start it with faster-whisper installed, then retry this file.");
+  }
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new Error(typeof detail.detail === "string" ? detail.detail : "Local media processing failed (HTTP " + response.status + ").");
+  }
+  const data = await response.json();
+  if (typeof data.text !== "string" || !data.text.trim()) throw new Error("No readable text or speech was detected in " + file.name + ".");
+  return { name: file.name, kind: mode === "ocr" ? "PDF · OCR" : "Media transcript", text: cleanText(data.text).slice(0, MAX_TEXT_CHARS), pagesOrSlides: Number(data.pages || 1) };
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 8000): Promise<Response> {
