@@ -1,10 +1,11 @@
 export type SimulationSpec = {
-  kind: "rc-charging" | "rc-low-pass";
+  kind: "rc-charging" | "rc-low-pass" | "rlc-series-resonance";
   title: string;
   resistanceOhms: number;
   capacitanceMicrofarads: number;
   inputVoltage: number;
   frequencyHz: number;
+  inductanceMilliHenries?: number;
 };
 
 export type ClassroomAgentAction =
@@ -337,7 +338,7 @@ export async function evaluateLocalAnswer(model: string, material: ExtractedMate
 function normaliseSimulation(value: unknown): SimulationSpec | undefined {
   if (!value || typeof value !== "object") return undefined;
   const item = value as Record<string, unknown>;
-  if (item.kind !== "rc-charging" && item.kind !== "rc-low-pass") return undefined;
+  if (item.kind !== "rc-charging" && item.kind !== "rc-low-pass" && item.kind !== "rlc-series-resonance") return undefined;
   const bounded = (input: unknown, fallback: number, min: number, max: number) => {
     const n = typeof input === "number" && Number.isFinite(input) ? input : fallback;
     return Math.min(max, Math.max(min, n));
@@ -349,6 +350,7 @@ function normaliseSimulation(value: unknown): SimulationSpec | undefined {
     capacitanceMicrofarads: bounded(item.capacitanceMicrofarads, 100, 1, 10_000),
     inputVoltage: bounded(item.inputVoltage, 5, 0.1, 100),
     frequencyHz: bounded(item.frequencyHz, 1000, 0.01, 1_000_000),
+    inductanceMilliHenries: bounded(item.inductanceMilliHenries, 10, 0.01, 10_000),
   };
 }
 
@@ -405,12 +407,12 @@ export async function runClassroomAgent(
     "- A request to explain a new topic, continue the lesson, or explicitly create a new slide is intent=append_slide.",
     "- A request to change, rewrite, add content to, or improve the current/existing slide is intent=edit_slide. Return a complete replacement step in step. Preserve the subject and correct existing information.",
     "- A request to remove a particular slide is intent=delete_slide. Identify it by its exact title in targetSlideTitle. Never delete unless the user clearly requested deletion.",
-    "- A request to create a simulation is intent=add_simulation. For this first version, supported interactive simulations are RC capacitor charging (kind=rc-charging) and RC low-pass frequency response (kind=rc-low-pass). If the topic is unrelated or unclear, use intent=clarify rather than pretending it is supported.",
+    "- A request to create a simulation is intent=add_simulation. Supported interactive simulations are RC capacitor charging (kind=rc-charging), RC low-pass frequency response (kind=rc-low-pass), and series RLC resonance (kind=rlc-series-resonance). If the topic is unrelated or unclear, use intent=clarify rather than pretending it is supported.",
     "- For add_simulation, set placement=current only when the user explicitly says current/this/existing slide; set placement=next when the user explicitly says next/new slide; otherwise set placement=ask. The app will ask the user where to put it.",
     "- A request to alter parameters or settings of a simulation already on the current slide is intent=modify_simulation. Return the updated complete simulation parameters.",
     "- Do not interpret a simple conceptual question as a slide edit. Do not delete or overwrite content unless explicitly requested.",
     "Return JSON only with this shape: {intent, reply, targetSlideTitle?, placement?, step?, simulation?}.",
-    "For step use {title, explanation, boardPoints, equation?, diagramNodes?, example?, checkQuestion?}. For simulation use {kind, title, resistanceOhms, capacitanceMicrofarads, inputVoltage, frequencyHz}.",
+    "For step use {title, explanation, boardPoints, equation?, diagramNodes?, example?, checkQuestion?}. For simulation use {kind, title, resistanceOhms, capacitanceMicrofarads, inputVoltage, frequencyHz, inductanceMilliHenries}.",
     "A short, useful reply is required. For answer/clarify, put the full answer or clarification in reply. If uncertain about target slide or simulation topic, clarify first.",
     "LESSON: " + plan.title + " / " + plan.subject,
     "SLIDE OUTLINE:\n" + outline,
@@ -442,7 +444,7 @@ export async function runClassroomAgent(
   if (intent === "delete_slide") return { intent, reply, targetSlideTitle };
   if (intent === "add_simulation" || intent === "modify_simulation") {
     const simulation = normaliseSimulation(parsed.simulation);
-    if (!simulation) return { intent: "clarify", reply: "This simulation isn't supported yet. The current interactive library includes RC capacitor charging and RC low-pass filters." };
+    if (!simulation) return { intent: "clarify", reply: "This simulation isn't supported yet. The interactive library includes RC charging, RC low-pass filters and series RLC resonance." };
     const placement = parsed.placement === "current" || parsed.placement === "next" || parsed.placement === "ask" ? parsed.placement : "ask";
     return { intent, reply, placement, targetSlideTitle, simulation };
   }
