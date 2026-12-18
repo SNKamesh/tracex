@@ -216,7 +216,9 @@ export default function ClassroomPage() {
         title: spec.title,
         explanation: spec.kind === "rc-charging"
           ? "Change resistance, capacitance and input voltage to observe the capacitor charging response. The calculations are performed deterministically in the browser."
-          : "Change resistance, capacitance, input voltage and frequency to observe the RC low-pass filter response. The calculations are performed deterministically in the browser.",
+          : spec.kind === "rlc-series-resonance"
+            ? "Change resistance, inductance, capacitance and input voltage to observe series RLC resonance. The calculations are performed deterministically in the browser."
+            : "Change resistance, capacitance, input voltage and frequency to observe the RC low-pass filter response. The calculations are performed deterministically in the browser.",
         boardPoints: ["Adjust the controls to change the circuit parameters.", "The time constant and cutoff frequency update automatically."],
         simulation: spec,
       };
