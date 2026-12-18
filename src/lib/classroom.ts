@@ -93,7 +93,7 @@ function xmlParagraphs(xml: string, tag: string): string[] {
 async function extractPdf(file: File): Promise<ExtractedMaterial> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const lib = pdfjs as unknown as { GlobalWorkerOptions: { workerSrc: string }; getDocument: (options: Record<string, unknown>) => { promise: Promise<any> } };
-  lib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/5.7.284/pdf.worker.min.mjs";
+  lib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.7.284/legacy/build/pdf.worker.min.mjs";
   const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   const pages: string[] = [];
   for (let pageNo = 1; pageNo <= Math.min(pdf.numPages, 80); pageNo++) {
