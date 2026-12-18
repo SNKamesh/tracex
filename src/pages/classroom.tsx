@@ -10,7 +10,7 @@ import {
   VolumeX, Wifi, WifiOff, X
 } from "lucide-react";
 import {
-  checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial,
+  checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial, CLASSROOM_LIMITS,
   listLocalModels, runClassroomAgent
 } from "@/lib/classroom";
 import type { ExtractedMaterial, LessonPlan, LessonStep, SimulationSpec } from "@/lib/classroom";
@@ -357,19 +357,30 @@ export default function ClassroomPage() {
     } finally { setBusy(false); }
   }
 
-  async function loadSelectedFile(file?: File) {
-    if (!file) return;
+  async function loadSelectedFiles(fileList?: FileList | File[]) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
     setBusy(true);
-    setStatus("Reading " + file.name + " locally…");
+    setStatus("Checking " + files.length + " selected file(s)…");
     setPlan(null);
     setAnswer("");
     setFeedback("");
     try {
-      const extracted = await extractMaterial(file);
-      setMaterial(extracted);
-      setStatus("Imported " + extracted.kind + ". Extracted " + extracted.text.length.toLocaleString() + " characters. The file was processed in this browser, not uploaded to TraceX servers.");
+      if (files.length > CLASSROOM_LIMITS.totalFiles) throw new Error("Select up to " + CLASSROOM_LIMITS.totalFiles + " files at once.");
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes > CLASSROOM_LIMITS.totalBytes) throw new Error("Combined files exceed the 1 GB total selection limit.");
+      const extracted: ExtractedMaterial[] = [];
+      for (const file of files) {
+        setStatus("Processing " + file.name + " (" + (extracted.length + 1) + "/" + files.length + ")…");
+        extracted.push(await extractMaterial(file));
+      }
+      const combined = extracted.map((item) => "SOURCE: " + item.name + " [" + item.kind + "]\\n\\n" + item.text).join("\\n\\n--- NEXT SOURCE ---\\n\\n").slice(0, CLASSROOM_LIMITS.extractedCharacters);
+      if (!combined.trim()) throw new Error("No readable content was extracted.");
+      setMaterial({ name: files.length === 1 ? files[0].name : files.length + " source files", kind: files.length === 1 ? extracted[0].kind : "Combined material", text: combined, pagesOrSlides: extracted.reduce((sum, item) => sum + item.pagesOrSlides, 0) });
+      setStatus("Processed " + files.length + " file(s). Combined source: " + combined.length.toLocaleString() + " characters. Original files stay on this device.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not read this file.");
+      setMaterial(null);
+      setStatus(error instanceof Error ? error.message : "Could not read the selected files.");
     } finally {
       setBusy(false);
       if (fileInput.current) fileInput.current.value = "";
@@ -379,7 +390,7 @@ export default function ClassroomPage() {
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
-    void loadSelectedFile(event.dataTransfer.files?.[0]);
+    void loadSelectedFiles(event.dataTransfer.files);
   }
 
   async function generateLesson() {
@@ -595,13 +606,13 @@ export default function ClassroomPage() {
           <section className="space-y-5 rounded-3xl border p-5 sm:p-7" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
             <div className="flex items-center gap-3">
               <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-600"><BookOpen size={23}/></div>
-              <div><h2 className="text-lg font-bold">1. Upload learning material</h2><p className="text-xs opacity-60">PDF, PPTX, DOCX, TXT, MD or CSV · Maximum 20 MB</p></div>
+              <div><h2 className="text-lg font-bold">1. Upload learning material</h2><p className="text-xs opacity-60">PDF 30 MB · Office 25 MB · Text/transcripts 10 MB · Video/audio 500 MB</p></div>
             </div>
             <div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop} onClick={() => fileInput.current?.click()} className={"cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition " + (dragging ? "border-blue-500 bg-blue-500/10" : "border-slate-400/40 hover:border-blue-500/70 hover:bg-blue-500/5")}>
               <Upload className="mx-auto mb-3 text-blue-500" size={30}/>
               <p className="font-semibold">{material ? "Replace uploaded material" : "Drop your material here"}</p>
               <p className="mt-1 text-xs opacity-60">or browse files from your device</p>
-              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv" className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFile(event.target.files?.[0])}/>
+              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.srt,.vtt,.mp4,.mov,.m4v,.webm,.mp3,.wav,.m4a" multiple className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFiles(event.target.files || undefined)}/>
             </div>
             {status && <p role="status" aria-live="polite" className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs leading-5">{status}</p>}
             {material && <div className="rounded-2xl border p-4" style={{ borderColor: "var(--border)" }}>
@@ -614,7 +625,7 @@ export default function ClassroomPage() {
             </div>}
             <div className="rounded-2xl bg-blue-500/5 p-4 text-xs leading-6 opacity-80">
               <div className="mb-1 flex items-center gap-2 font-bold"><Monitor size={15}/> Private, on-device document reading</div>
-              Files are parsed in this browser. Extracted text is sent only to Ollama running on this same computer when you generate a lesson.
+              Files are read locally. Extracted text is sent only to Ollama on this computer when you generate a lesson. Up to 20 files / 1 GB combined; extracted text capped at 300,000 characters. Scanned PDFs and audio/video use the optional local OCR/transcription service.
             </div>
           </section>
 
