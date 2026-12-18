@@ -34,7 +34,6 @@ export const CLASSROOM_LIMITS = {
   totalBytes: 1024 * 1024 * 1024,
   extractedCharacters: 300_000,
 } as const;
-const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
 const MEDIA_SERVICE_URL = "http://127.0.0.1:8765";
 const OLLAMA_URL = "http://127.0.0.1:11434";
