@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, DragEvent } from "react";
 import AppShell from "@/components/AppShell";
+import EngineeringSimulation from "@/components/classroom/EngineeringSimulation";
+import RLCResonanceSimulation from "@/components/classroom/RLCResonanceSimulation";
 import {
   ArrowLeft, ArrowRight, BookOpen, BrainCircuit, CheckCircle2, CircleHelp,
   FileText, GraduationCap, Loader2, Maximize2, Minimize2, Mic, Monitor,
@@ -8,10 +10,10 @@ import {
   VolumeX, Wifi, WifiOff, X
 } from "lucide-react";
 import {
-  answerLocalQuestion, checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial,
-  listLocalModels
+  checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial, CLASSROOM_LIMITS,
+  listLocalModels, runClassroomAgent
 } from "@/lib/classroom";
-import type { ExtractedMaterial, LessonPlan, LessonStep } from "@/lib/classroom";
+import type { ExtractedMaterial, LessonPlan, LessonStep, SimulationSpec } from "@/lib/classroom";
 
 type VoiceRecognition = {
   lang: string;
@@ -95,7 +97,7 @@ function WaveformDiagram({ waveform }: { waveform: NonNullable<LessonStep["wavef
   );
 }
 
-function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
+function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; styleId: string; onSimulationCommit?: (spec: SimulationSpec) => void }) {
   const style = WRITING_STYLES.find((item) => item.id === styleId) || WRITING_STYLES[0];
   return (
     <div className="classroom-board min-h-[520px] rounded-2xl border border-slate-200 bg-[#fffefa] p-6 text-slate-900 shadow-xl sm:p-10">
@@ -115,6 +117,9 @@ function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
         </div>}
       </div>
+      {step.simulation && (step.simulation.kind === "rlc-series-resonance"
+        ? <RLCResonanceSimulation spec={step.simulation} onCommit={onSimulationCommit}/>
+        : <EngineeringSimulation spec={step.simulation} onCommit={onSimulationCommit}/>)}
       {step.diagramNodes && step.diagramNodes.length > 1 && <div className="my-7 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-4 text-center text-xs font-bold uppercase tracking-widest text-slate-500">Concept diagram</div>
         <Diagram nodes={step.diagramNodes}/>
@@ -130,6 +135,7 @@ function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
 export default function ClassroomPage() {
   const [material, setMaterial] = useState<ExtractedMaterial | null>(null);
   const [plan, setPlan] = useState<LessonPlan | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [model, setModel] = useState("qwen2.5:3b");
   const [provider, setProvider] = useState<"ollama" | "chrome-ai">("ollama");
@@ -144,6 +150,7 @@ export default function ClassroomPage() {
   const [connection, setConnection] = useState<"unknown" | "connected" | "offline">("unknown");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [writingStyle, setWritingStyle] = useState("natural");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -153,6 +160,7 @@ export default function ClassroomPage() {
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [boardOpen, setBoardOpen] = useState(false);
   const [question, setQuestion] = useState("");
+  const [pendingSimulation, setPendingSimulation] = useState<SimulationSpec | null>(null);
   const [answer, setAnswer] = useState("");
   const [studentAnswer, setStudentAnswer] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -162,6 +170,69 @@ export default function ClassroomPage() {
   const recognitionRef = useRef<VoiceRecognition | null>(null);
   const currentStep = plan?.steps[stepIndex] || null;
   const progress = plan ? Math.round(((stepIndex + 1) / plan.steps.length) * 100) : 0;
+
+  // Persist the active lesson locally only. Uploaded material and generated notes never leave this browser for draft storage.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("tracex-classroom-draft-v2");
+      if (raw) {
+        const saved = JSON.parse(raw) as { material?: ExtractedMaterial; plan?: LessonPlan; stepIndex?: number };
+        if (saved.material && saved.plan && Array.isArray(saved.plan.steps) && saved.plan.steps.length > 0) {
+          setMaterial(saved.material);
+          setPlan(saved.plan);
+          setStepIndex(Math.max(0, Math.min(Number(saved.stepIndex) || 0, saved.plan.steps.length - 1)));
+          setStatus("Restored your previous lesson from this browser.");
+        }
+      }
+    } catch {
+      window.localStorage.removeItem("tracex-classroom-draft-v2");
+    } finally {
+      setDraftRestored(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draftRestored) return;
+    try {
+      if (material && plan) {
+        window.localStorage.setItem("tracex-classroom-draft-v2", JSON.stringify({ material, plan, stepIndex, savedAt: Date.now() }));
+      } else {
+        window.localStorage.removeItem("tracex-classroom-draft-v2");
+      }
+    } catch {
+      setStatus("This browser could not save the lesson locally. Export or keep this tab open to avoid losing changes.");
+    }
+  }, [draftRestored, material, plan, stepIndex]);
+
+  function placePendingSimulation(spec: SimulationSpec, placement: "current" | "next") {
+    if (!plan) return;
+    if (placement === "current") {
+      setPlan((existing) => existing ? {
+        ...existing,
+        steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step),
+      } : existing);
+    } else {
+      const insertAt = Math.min(stepIndex + 1, plan.steps.length);
+      const simulationStep: LessonStep = {
+        title: spec.title,
+        explanation: spec.kind === "rc-charging"
+          ? "Change resistance, capacitance and input voltage to observe the capacitor charging response. The calculations are performed deterministically in the browser."
+          : spec.kind === "rlc-series-resonance"
+            ? "Change resistance, inductance, capacitance and input voltage to observe series RLC resonance. The calculations are performed deterministically in the browser."
+            : "Change resistance, capacitance, input voltage and frequency to observe the RC low-pass filter response. The calculations are performed deterministically in the browser.",
+        boardPoints: ["Adjust the controls to change the circuit parameters.", "The time constant and cutoff frequency update automatically."],
+        simulation: spec,
+      };
+      setPlan((existing) => {
+        if (!existing) return existing;
+        const steps = [...existing.steps];
+        steps.splice(insertAt, 0, simulationStep);
+        return { ...existing, steps };
+      });
+      setStepIndex(insertAt);
+    }
+    setPendingSimulation(null);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -287,29 +358,48 @@ export default function ClassroomPage() {
     } finally { setBusy(false); }
   }
 
-  async function loadSelectedFile(file?: File) {
-    if (!file) return;
+  async function loadSelectedFiles(fileList?: FileList | File[]) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
     setBusy(true);
-    setStatus("Reading " + file.name + " locally…");
+    setUploadProgress(2);
+    setStatus("Checking " + files.length + " selected file(s)…");
     setPlan(null);
     setAnswer("");
     setFeedback("");
     try {
-      const extracted = await extractMaterial(file);
-      setMaterial(extracted);
-      setStatus("Imported " + extracted.kind + ". Extracted " + extracted.text.length.toLocaleString() + " characters. The file was processed in this browser, not uploaded to TraceX servers.");
+      if (files.length > CLASSROOM_LIMITS.totalFiles) throw new Error("Select up to " + CLASSROOM_LIMITS.totalFiles + " files at once.");
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes > CLASSROOM_LIMITS.totalBytes) throw new Error("Combined files exceed the 1 GB total selection limit.");
+      const extracted: ExtractedMaterial[] = [];
+      for (const file of files) {
+        const fileIndex = extracted.length;
+        const start = Math.round((fileIndex / files.length) * 90);
+        const span = 90 / files.length;
+        setUploadProgress(Math.max(5, start + 5));
+        setStatus("Processing " + file.name + " (" + (fileIndex + 1) + "/" + files.length + ")…");
+        extracted.push(await extractMaterial(file, (percent) => setUploadProgress(Math.min(98, Math.round(start + (percent / 100) * span)))));
+        setUploadProgress(Math.min(98, Math.round(start + span)));
+      }
+      const combined = extracted.map((item) => "SOURCE: " + item.name + " [" + item.kind + "]\\n\\n" + item.text).join("\\n\\n--- NEXT SOURCE ---\\n\\n").slice(0, CLASSROOM_LIMITS.extractedCharacters);
+      if (!combined.trim()) throw new Error("No readable content was extracted.");
+      setMaterial({ name: files.length === 1 ? files[0].name : files.length + " source files", kind: files.length === 1 ? extracted[0].kind : "Combined material", text: combined, pagesOrSlides: extracted.reduce((sum, item) => sum + item.pagesOrSlides, 0) });
+      setUploadProgress(100);
+      setStatus("Processed " + files.length + " file(s). Combined source: " + combined.length.toLocaleString() + " characters. Original files stay on this device.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not read this file.");
+      setMaterial(null);
+      setStatus(error instanceof Error ? error.message : "Could not read the selected files.");
     } finally {
       setBusy(false);
       if (fileInput.current) fileInput.current.value = "";
+      window.setTimeout(() => setUploadProgress(null), 1800);
     }
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
-    void loadSelectedFile(event.dataTransfer.files?.[0]);
+    void loadSelectedFiles(event.dataTransfer.files);
   }
 
   async function generateLesson() {
@@ -353,70 +443,122 @@ export default function ClassroomPage() {
   }
 
   async function askTeacher() {
-    if (!material || !currentStep || !question.trim()) return;
+    if (!material || !currentStep || !question.trim() || !plan) return;
     setBusy(true);
     setAnswer("");
+    setPendingSimulation(null);
     const asked = question.trim();
     try {
-      const replacementIntent = /\b(delete|remove|replace|overwrite)\b/i.test(asked) && /\b(question|doubt)\b/i.test(asked);
-      const ordinalMatch = asked.match(/\b(1st|first|2nd|second|3rd|third|4th|fourth|5th|fifth|6th|sixth|7th|seventh|8th|eighth|9th|ninth|10th|tenth)\s+(?:question|doubt)\b|\b(?:question|doubt)\s*(?:number\s*)?(\d{1,2})\b/i);
-      const ordinalMap: Record<string, number> = { "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3, "4th": 4, fourth: 4, "5th": 5, fifth: 5, "6th": 6, sixth: 6, "7th": 7, seventh: 7, "8th": 8, eighth: 8, "9th": 9, ninth: 9, "10th": 10, tenth: 10 };
-      const targetDoubt = ordinalMatch ? (ordinalMatch[2] ? Number(ordinalMatch[2]) : ordinalMap[(ordinalMatch[1] || "").toLowerCase()]) : null;
-
-      if (replacementIntent && targetDoubt && /line\s*cod|technique|waveform|graph|draw|coding/i.test(asked)) {
-        const existing = plan?.steps || [];
-        const sectionPattern = new RegExp("^(Doubt|Answer)\\s+" + String(targetDoubt).padStart(2, "0") + "(?:\\b|[.\\s—-])");
-        const matchingIndexes = existing.map((step, index) => sectionPattern.test(step.title) ? index : -1).filter((index) => index >= 0);
-        if (!matchingIndexes.length) {
-          setAnswer("I couldn't find Question " + targetDoubt + " in the current board, so I haven't deleted anything. Check the lesson sidebar and tell me its exact heading.");
-          return;
-        }
-        const insertAt = Math.min(...matchingIndexes);
-        const replacementSteps = createWaveformDoubtSteps(material, asked, targetDoubt);
-        if (!replacementSteps) {
-          setAnswer("I found Question " + targetDoubt + ", but couldn't identify a supported line-coding sequence in the uploaded material. Nothing was deleted.");
-          return;
-        }
-        const nextSteps = existing.filter((step) => !sectionPattern.test(step.title));
-        const insertionIndex = Math.min(insertAt, nextSteps.length);
-        nextSteps.splice(insertionIndex, 0, ...replacementSteps);
-
-        // Remove the accidental latest doubt page when it is clearly just an instruction to edit another question.
-        const accidentalInstructionPattern = /^Doubt\s+\d{2}\s+—\s+.*\b(delete|remove|replace|overwrite)\b/i;
-        const cleanedSteps = nextSteps.filter((step) => !accidentalInstructionPattern.test(step.title));
-        setPlan((current) => current ? { ...current, steps: cleanedSteps } : current);
-        setStepIndex(insertionIndex);
-        setAnswer("Replaced all pages belonging to Question " + targetDoubt + " with the step-by-step line-coding techniques and waveform graphs. Other lesson pages were kept.");
+      // Keep the existing deterministic line-coding renderer; do not ask the model to guess waveforms.
+      const doubtNumber = plan.steps.filter((step) => step.title.startsWith("Doubt ")).length + 1;
+      const waveformSteps = createWaveformDoubtSteps(material, asked, doubtNumber);
+      const explicitlyEditingSlide = /\b(current|existing|this) slide\b|\b(edit|update|modify|replace)\b/i.test(asked);
+      if (waveformSteps && !explicitlyEditingSlide) {
+        const insertAt = stepIndex + 1;
+        setPlan((existing) => {
+          if (!existing) return existing;
+          const steps = [...existing.steps];
+          steps.splice(insertAt, 0, ...waveformSteps);
+          return { ...existing, steps };
+        });
+        setStepIndex(insertAt);
+        setAnswer("Added the waveform explanation and deterministic diagrams as new lesson slides.");
         setQuestion("");
         return;
       }
 
-      const doubtNumber = plan ? plan.steps.filter((step) => step.title.startsWith("Doubt ")).length + 1 : 1;
-      const waveformSteps = createWaveformDoubtSteps(material, asked, doubtNumber);
-      if (waveformSteps) {
-        setPlan((existing) => existing ? { ...existing, steps: [...existing.steps, ...waveformSteps] } : existing);
-        setStepIndex(plan ? plan.steps.length : 0);
-        setAnswer("Added a new doubt section to the lesson board: " + asked);
-        setQuestion("");
-      } else {
-        const explanation = await answerLocalQuestion(model, material, currentStep, asked, provider);
-        const doubtIntro: LessonStep = {
-          title: "Doubt " + String(doubtNumber).padStart(2, "0") + " — " + asked.slice(0, 80),
-          explanation: "Your question has been added to the lesson. The following page contains the teacher's answer.",
-          boardPoints: ["Question: " + asked, "Original lesson pages remain unchanged."]
+      const action = await runClassroomAgent(model, material, plan, stepIndex, asked, provider);
+      setAnswer(action.reply);
+
+      if (action.intent === "append_slide") {
+        const step = action.step as Partial<LessonStep>;
+        const nextStep: LessonStep = {
+          title: step.title || "New explanation",
+          explanation: step.explanation || action.reply,
+          boardPoints: step.boardPoints || [],
+          equation: step.equation,
+          diagramNodes: step.diagramNodes,
+          example: step.example,
+          checkQuestion: step.checkQuestion,
+          simulation: step.simulation,
         };
-        const doubtAnswer: LessonStep = {
-          title: "Answer " + String(doubtNumber).padStart(2, "0") + " — Explanation",
-          explanation,
-          boardPoints: ["This answer was appended as a new page. Your earlier lesson pages have been preserved."]
-        };
-        setPlan((existing) => existing ? { ...existing, steps: [...existing.steps, doubtIntro, doubtAnswer] } : existing);
-        setStepIndex(plan ? plan.steps.length : 0);
-        setAnswer("Added your doubt and its explanation as a new lesson-board page.");
-        setQuestion("");
+        const insertAt = Math.min(stepIndex + 1, plan.steps.length);
+        setPlan((existing) => {
+          if (!existing) return existing;
+          const steps = [...existing.steps];
+          steps.splice(insertAt, 0, nextStep);
+          return { ...existing, steps };
+        });
+        setStepIndex(insertAt);
+        setAnswer(action.reply || "Created a new lesson slide.");
+      } else if (action.intent === "edit_slide") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0) {
+          setAnswer("I couldn't find the slide named \"" + action.targetSlideTitle + "\". No slide was changed. Please use its exact title or select it first.");
+        } else {
+          const patch = action.step as Partial<LessonStep>;
+          setPlan((existing) => {
+            if (!existing) return existing;
+            return {
+              ...existing,
+              steps: existing.steps.map((step, index) => index === targetIndex
+                ? { ...step, ...patch, simulation: patch.simulation || step.simulation, waveform: patch.waveform || step.waveform }
+                : step),
+            };
+          });
+          setStepIndex(targetIndex);
+          setAnswer("Updated \"" + plan.steps[targetIndex].title + "\". Other slides were left unchanged.");
+        }
+      } else if (action.intent === "delete_slide") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0) {
+          setAnswer("I couldn't identify the slide to delete. Nothing was removed.");
+        } else if (plan.steps.length <= 1) {
+          setAnswer("The lesson must keep at least one slide. Nothing was removed.");
+        } else {
+          setPlan((existing) => existing ? { ...existing, steps: existing.steps.filter((_, index) => index !== targetIndex) } : existing);
+          setStepIndex(Math.max(0, Math.min(targetIndex, plan.steps.length - 2)));
+          setAnswer("Removed the requested slide. All other slides were preserved.");
+        }
+      } else if (action.intent === "add_simulation") {
+        const spec = action.simulation;
+        if (action.placement === "ask") {
+          setPendingSimulation(spec);
+          setAnswer(action.reply || "Where should I place this simulation?");
+        } else {
+          const placement = action.placement === "current" ? "current" : "next";
+          placePendingSimulation(spec, placement);
+          if (placement === "current") setAnswer("Added the interactive simulation to the current slide.");
+          else setAnswer("Created a new slide with the interactive simulation.");
+        }
+      } else if (action.intent === "modify_simulation") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0 || !plan.steps[targetIndex]?.simulation) {
+          setAnswer("I couldn't find an interactive simulation on that slide, so nothing was changed. Ask me to create one first.");
+        } else {
+          setPlan((existing) => existing ? {
+            ...existing,
+            steps: existing.steps.map((step, index) => index === targetIndex ? { ...step, simulation: action.simulation } : step),
+          } : existing);
+          setStepIndex(targetIndex);
+          setAnswer("Updated the simulation parameters. The outputs will recalculate in the browser.");
+        }
       }
-    } catch (error) { setAnswer("Local AI is unavailable: " + (error instanceof Error ? error.message : "connection failed")); }
-    finally { setBusy(false); }
+      setQuestion("");
+    } catch (error) {
+      setAnswer("Local AI is unavailable or returned an invalid action: " + (error instanceof Error ? error.message : "connection failed"));
+    } finally {
+      setBusy(false);
+    }
   }
   async function checkStudentAnswer() {
     if (!material || !currentStep || !studentAnswer.trim()) return;
@@ -473,14 +615,19 @@ export default function ClassroomPage() {
           <section className="space-y-5 rounded-3xl border p-5 sm:p-7" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
             <div className="flex items-center gap-3">
               <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-600"><BookOpen size={23}/></div>
-              <div><h2 className="text-lg font-bold">1. Upload learning material</h2><p className="text-xs opacity-60">PDF, PPTX, DOCX, TXT, MD or CSV · Maximum 20 MB</p></div>
+              <div><h2 className="text-lg font-bold">1. Upload learning material</h2><p className="text-xs opacity-60">PDF 30 MB · Office 25 MB · Text/transcripts 10 MB · Video/audio 500 MB</p></div>
             </div>
             <div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop} onClick={() => fileInput.current?.click()} className={"cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition " + (dragging ? "border-blue-500 bg-blue-500/10" : "border-slate-400/40 hover:border-blue-500/70 hover:bg-blue-500/5")}>
               <Upload className="mx-auto mb-3 text-blue-500" size={30}/>
               <p className="font-semibold">{material ? "Replace uploaded material" : "Drop your material here"}</p>
               <p className="mt-1 text-xs opacity-60">or browse files from your device</p>
-              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv" className="hidden" onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFile(event.target.files?.[0])}/>
+              <input ref={fileInput} type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.srt,.vtt,.mp4,.mov,.m4v,.webm,.mp3,.wav,.m4a" multiple className="hidden" onClick={(event) => event.stopPropagation()} onChange={(event: ChangeEvent<HTMLInputElement>) => void loadSelectedFiles(event.target.files || undefined)}/>
             </div>
+            {uploadProgress !== null && <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3" role="status" aria-live="polite">
+              <div className="mb-2 flex items-center justify-between text-xs font-medium"><span>{busy ? "Reading your material…" : "Upload complete"}</span><span className="tabular-nums">{uploadProgress}%</span></div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-500/15"><div className="h-full rounded-full bg-blue-500 transition-[width] duration-300" style={{ width: uploadProgress + "%" }}/></div>
+            </div>}
+            {status && <p role="status" aria-live="polite" className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs leading-5">{status}</p>}
             {material && <div className="rounded-2xl border p-4" style={{ borderColor: "var(--border)" }}>
               <div className="flex items-start gap-3">
                 <FileText className="mt-1 shrink-0 text-blue-500" size={20}/>
@@ -491,7 +638,7 @@ export default function ClassroomPage() {
             </div>}
             <div className="rounded-2xl bg-blue-500/5 p-4 text-xs leading-6 opacity-80">
               <div className="mb-1 flex items-center gap-2 font-bold"><Monitor size={15}/> Private, on-device document reading</div>
-              Files are parsed in this browser. Extracted text is sent only to Ollama running on this same computer when you generate a lesson.
+              Files are read locally. Extracted text is sent only to Ollama on this computer when you generate a lesson. Up to 20 files / 1 GB combined; extracted text capped at 300,000 characters. Scanned PDFs and audio/video use the optional local OCR/transcription service.
             </div>
           </section>
 
@@ -582,7 +729,8 @@ export default function ClassroomPage() {
 
         {plan && <section className="rounded-3xl border p-5 sm:p-7" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-600"><CheckCircle2 size={15}/> Lesson ready · {plan.source === "ollama" ? "Generated by local Ollama" : "Generated by Chrome on-device AI"}</div><h2 className="text-xl font-black">{plan.title}</h2><p className="mt-1 text-sm opacity-60">{plan.subject} · {plan.steps.length} teaching steps</p></div>
+            <div><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-600"><CheckCircle2 size={15}/> Lesson ready · {plan.source === "ollama" ? "Generated by local Ollama" : "Generated by Chrome on-device AI"}</div><h2 className="text-xl font-black">{plan.title}</h2><p className="mt-1 text-sm opacity-60">{plan.subject} · {plan.steps.length} teaching steps</p>
+              <p className="mt-1 text-[11px] text-emerald-600">Lesson and edits auto-save in this browser only.</p></div>
             <button onClick={() => setBoardOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white"><Maximize2 size={16}/> Open full-screen board</button>
           </div>
           <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -606,7 +754,7 @@ export default function ClassroomPage() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={autoAdvance} onChange={(event) => setAutoAdvance(event.target.checked)}/> Auto-advance</label>
         </div>}
         <main className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle}/></div></section>
+          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle} onSimulationCommit={(spec) => setPlan((existing) => existing ? { ...existing, steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step) } : existing)}/></div></section>
           <aside className="flex min-h-0 flex-col border-l border-white/10 bg-[#101a2b]">
             <div className="border-b border-white/10 p-4">
               <p className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">Lesson progress</p>
@@ -635,6 +783,14 @@ export default function ClassroomPage() {
                 <button onClick={() => void askTeacher()} disabled={busy || !question.trim()} className="rounded-lg bg-blue-600 p-2 text-white disabled:opacity-40"><Send size={15}/></button>
               </div>
               {answer && <div role="status" className="mt-3 whitespace-pre-wrap rounded-lg bg-emerald-400/10 p-3 text-xs leading-5 text-emerald-100">{answer}</div>}
+              {pendingSimulation && <div className="mt-3 rounded-xl border border-blue-400/30 bg-blue-400/5 p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-100">Where should I place this simulation?</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => placePendingSimulation(pendingSimulation, "current")} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Current slide</button>
+                  <button onClick={() => placePendingSimulation(pendingSimulation, "next")} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-slate-100">New slide</button>
+                </div>
+                <button onClick={() => setPendingSimulation(null)} className="mt-2 w-full rounded-lg px-3 py-1.5 text-[11px] text-slate-400 hover:bg-white/5">Cancel</button>
+              </div>}
               <div className="mt-5 border-t border-white/10 pt-4">
                 <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Check understanding</p>
                 <p className="mb-2 text-xs leading-5 text-slate-300">{currentStep.checkQuestion || "Explain the key idea in your own words."}</p>

@@ -88,19 +88,19 @@ export default function TraceXIntro({ onComplete }: TraceXIntroProps) {
     // Animation starts immediately. The 1.5s hold after the finished logo
     // is handled by the entry page before it routes to Signup/Home.
     const startedAt = performance.now();
-    const total = 3000;
+    const total = 3600;
 
     const tick = (now: number) => {
       const t = clamp((now - startedAt) / total, 0, 1);
 
-      if (t < 0.16) setPhase("intro");
-      else if (t < 0.80) setPhase("fly");
+      if (t < 0.12) setPhase("intro");
+      else if (t < 0.82) setPhase("fly");
       else if (t < 0.88) setPhase("impact");
-      else if (t < 0.94) setPhase("lock");
+      else if (t < 0.96) setPhase("lock");
       else setPhase("exit");
 
-      if (t >= 0.14 && t < 0.82) {
-        const p = easeInOutCubic(clamp((t - 0.14) / 0.68, 0, 1));
+      if (t >= 0.12 && t < 0.82) {
+        const p = easeInOutCubic(clamp((t - 0.12) / 0.70, 0, 1));
         const point = pointOnPath(pathRef.current, p);
         if (point) setXPoint(point);
       } else if (t >= 0.82) {
@@ -264,7 +264,7 @@ export default function TraceXIntro({ onComplete }: TraceXIntroProps) {
           line-height: .9;
           transform: translateY(.015em);
           transform-origin: center bottom;
-          margin-left: .10em;
+          margin-left: .16em;
         }
 
         .trace {
@@ -290,7 +290,7 @@ export default function TraceXIntro({ onComplete }: TraceXIntroProps) {
           transform-origin: center bottom;
           opacity: ${movingOpacity};
           color: #00d8ff;
-          font-size: clamp(66px, 8.6vw, 118px);
+          font-size: clamp(54px, 7.052vw, 96.76px);
           line-height: .9;
           font-weight: 850;
           letter-spacing: -.068em;
