@@ -26,8 +26,9 @@ Do not set OLLAMA_ORIGINS=* on a public or shared computer. Allow only origins y
 - Classroom chat routes requests to chat answers, new lesson slides, edits to an existing slide, explicit slide deletion, or simulation actions.
 - The agent receives the current slide, lesson outline, current simulation parameters and uploaded source excerpt before choosing an action.
 - Explicit simulation requests ask whether to place the simulator on the current slide or create a new slide when placement is not specified.
-- The first interactive simulation library includes RC capacitor charging and RC low-pass frequency response. R, C, voltage and time/frequency controls update outputs in the browser. "Save settings to slide" stores selected values in the current lesson state.
-- Generated lesson plans and edits remain in page memory in this preview; they are not yet persisted across reloads or devices.
+- The interactive simulation library includes RC capacitor charging, RC low-pass frequency response, and series RLC resonance. Component values and operating conditions are adjustable; outputs and plots are calculated deterministically in the browser. "Save settings to slide" stores selected values in the current lesson state.
+- The active lesson, extracted source text, slide edits, simulation settings and selected slide are auto-saved to this browser localStorage. They remain on this device/browser profile and are not synced across devices. Removing the uploaded material clears the saved draft.
+- Simulation coverage is explicit: unsupported simulation families are clarified rather than rendered as fake or generic simulations.
 
 ## Material limitations
 - PDF text extraction uses the existing pdfjs-dist dependency and the matching PDF.js worker CDN. Text extraction runs in the browser. Scanned/image-only PDFs need OCR, which is not included in this MVP.
