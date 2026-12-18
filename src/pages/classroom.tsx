@@ -378,7 +378,7 @@ export default function ClassroomPage() {
         const span = 90 / files.length;
         setUploadProgress(Math.max(5, start + 5));
         setStatus("Processing " + file.name + " (" + (fileIndex + 1) + "/" + files.length + ")…");
-        extracted.push(await extractMaterial(file, (percent) => setUploadProgress(Math.min(98, Math.round(start + (percent / 100) * span))));
+        extracted.push(await extractMaterial(file, (percent) => setUploadProgress(Math.min(98, Math.round(start + (percent / 100) * span)))));
         setUploadProgress(Math.min(98, Math.round(start + span)));
       }
       const combined = extracted.map((item) => "SOURCE: " + item.name + " [" + item.kind + "]\\n\\n" + item.text).join("\\n\\n--- NEXT SOURCE ---\\n\\n").slice(0, CLASSROOM_LIMITS.extractedCharacters);
