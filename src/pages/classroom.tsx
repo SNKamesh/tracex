@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, DragEvent } from "react";
 import AppShell from "@/components/AppShell";
 import EngineeringSimulation from "@/components/classroom/EngineeringSimulation";
+import RLCResonanceSimulation from "@/components/classroom/RLCResonanceSimulation";
 import {
   ArrowLeft, ArrowRight, BookOpen, BrainCircuit, CheckCircle2, CircleHelp,
   FileText, GraduationCap, Loader2, Maximize2, Minimize2, Mic, Monitor,
@@ -116,7 +117,9 @@ function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; st
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
         </div>}
       </div>
-      {step.simulation && <EngineeringSimulation spec={step.simulation} onCommit={onSimulationCommit}/>}
+      {step.simulation && (step.simulation.kind === "rlc-series-resonance"
+        ? <RLCResonanceSimulation spec={step.simulation} onCommit={onSimulationCommit}/>
+        : <EngineeringSimulation spec={step.simulation} onCommit={onSimulationCommit}/>)}
       {step.diagramNodes && step.diagramNodes.length > 1 && <div className="my-7 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-4 text-center text-xs font-bold uppercase tracking-widest text-slate-500">Concept diagram</div>
         <Diagram nodes={step.diagramNodes}/>
@@ -132,6 +135,7 @@ function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; st
 export default function ClassroomPage() {
   const [material, setMaterial] = useState<ExtractedMaterial | null>(null);
   const [plan, setPlan] = useState<LessonPlan | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [model, setModel] = useState("qwen2.5:3b");
   const [provider, setProvider] = useState<"ollama" | "chrome-ai">("ollama");
@@ -165,6 +169,39 @@ export default function ClassroomPage() {
   const recognitionRef = useRef<VoiceRecognition | null>(null);
   const currentStep = plan?.steps[stepIndex] || null;
   const progress = plan ? Math.round(((stepIndex + 1) / plan.steps.length) * 100) : 0;
+
+  // Persist the active lesson locally only. Uploaded material and generated notes never leave this browser for draft storage.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("tracex-classroom-draft-v2");
+      if (raw) {
+        const saved = JSON.parse(raw) as { material?: ExtractedMaterial; plan?: LessonPlan; stepIndex?: number };
+        if (saved.material && saved.plan && Array.isArray(saved.plan.steps) && saved.plan.steps.length > 0) {
+          setMaterial(saved.material);
+          setPlan(saved.plan);
+          setStepIndex(Math.max(0, Math.min(Number(saved.stepIndex) || 0, saved.plan.steps.length - 1)));
+          setStatus("Restored your previous lesson from this browser.");
+        }
+      }
+    } catch {
+      window.localStorage.removeItem("tracex-classroom-draft-v2");
+    } finally {
+      setDraftRestored(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draftRestored) return;
+    try {
+      if (material && plan) {
+        window.localStorage.setItem("tracex-classroom-draft-v2", JSON.stringify({ material, plan, stepIndex, savedAt: Date.now() }));
+      } else {
+        window.localStorage.removeItem("tracex-classroom-draft-v2");
+      }
+    } catch {
+      setStatus("This browser could not save the lesson locally. Export or keep this tab open to avoid losing changes.");
+    }
+  }, [draftRestored, material, plan, stepIndex]);
 
   function placePendingSimulation(spec: SimulationSpec, placement: "current" | "next") {
     if (!plan) return;
