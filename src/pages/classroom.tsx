@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, DragEvent } from "react";
 import AppShell from "@/components/AppShell";
+import EngineeringSimulation from "@/components/classroom/EngineeringSimulation";
 import {
   ArrowLeft, ArrowRight, BookOpen, BrainCircuit, CheckCircle2, CircleHelp,
   FileText, GraduationCap, Loader2, Maximize2, Minimize2, Mic, Monitor,
@@ -8,10 +9,10 @@ import {
   VolumeX, Wifi, WifiOff, X
 } from "lucide-react";
 import {
-  answerLocalQuestion, checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial,
-  listLocalModels
+  checkChromeAIAvailability, createLessonPlan, createWaveformDoubtSteps, evaluateLocalAnswer, extractMaterial,
+  listLocalModels, runClassroomAgent
 } from "@/lib/classroom";
-import type { ExtractedMaterial, LessonPlan, LessonStep } from "@/lib/classroom";
+import type { ExtractedMaterial, LessonPlan, LessonStep, SimulationSpec } from "@/lib/classroom";
 
 type VoiceRecognition = {
   lang: string;
@@ -115,6 +116,7 @@ function StepBoard({ step, styleId }: { step: LessonStep; styleId: string }) {
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
         </div>}
       </div>
+      {step.simulation && <EngineeringSimulation spec={step.simulation}/>}
       {step.diagramNodes && step.diagramNodes.length > 1 && <div className="my-7 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-4 text-center text-xs font-bold uppercase tracking-widest text-slate-500">Concept diagram</div>
         <Diagram nodes={step.diagramNodes}/>
@@ -153,6 +155,7 @@ export default function ClassroomPage() {
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [boardOpen, setBoardOpen] = useState(false);
   const [question, setQuestion] = useState("");
+  const [pendingSimulation, setPendingSimulation] = useState<SimulationSpec | null>(null);
   const [answer, setAnswer] = useState("");
   const [studentAnswer, setStudentAnswer] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -162,6 +165,34 @@ export default function ClassroomPage() {
   const recognitionRef = useRef<VoiceRecognition | null>(null);
   const currentStep = plan?.steps[stepIndex] || null;
   const progress = plan ? Math.round(((stepIndex + 1) / plan.steps.length) * 100) : 0;
+
+  function placePendingSimulation(spec: SimulationSpec, placement: "current" | "next") {
+    if (!plan) return;
+    if (placement === "current") {
+      setPlan((existing) => existing ? {
+        ...existing,
+        steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step),
+      } : existing);
+    } else {
+      const insertAt = Math.min(stepIndex + 1, plan.steps.length);
+      const simulationStep: LessonStep = {
+        title: spec.title,
+        explanation: spec.kind === "rc-charging"
+          ? "Change resistance, capacitance and input voltage to observe the capacitor charging response. The calculations are performed deterministically in the browser."
+          : "Change resistance, capacitance, input voltage and frequency to observe the RC low-pass filter response. The calculations are performed deterministically in the browser.",
+        boardPoints: ["Adjust the controls to change the circuit parameters.", "The time constant and cutoff frequency update automatically."],
+        simulation: spec,
+      };
+      setPlan((existing) => {
+        if (!existing) return existing;
+        const steps = [...existing.steps];
+        steps.splice(insertAt, 0, simulationStep);
+        return { ...existing, steps };
+      });
+      setStepIndex(insertAt);
+    }
+    setPendingSimulation(null);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -353,70 +384,121 @@ export default function ClassroomPage() {
   }
 
   async function askTeacher() {
-    if (!material || !currentStep || !question.trim()) return;
+    if (!material || !currentStep || !question.trim() || !plan) return;
     setBusy(true);
     setAnswer("");
+    setPendingSimulation(null);
     const asked = question.trim();
     try {
-      const replacementIntent = /\b(delete|remove|replace|overwrite)\b/i.test(asked) && /\b(question|doubt)\b/i.test(asked);
-      const ordinalMatch = asked.match(/\b(1st|first|2nd|second|3rd|third|4th|fourth|5th|fifth|6th|sixth|7th|seventh|8th|eighth|9th|ninth|10th|tenth)\s+(?:question|doubt)\b|\b(?:question|doubt)\s*(?:number\s*)?(\d{1,2})\b/i);
-      const ordinalMap: Record<string, number> = { "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3, "4th": 4, fourth: 4, "5th": 5, fifth: 5, "6th": 6, sixth: 6, "7th": 7, seventh: 7, "8th": 8, eighth: 8, "9th": 9, ninth: 9, "10th": 10, tenth: 10 };
-      const targetDoubt = ordinalMatch ? (ordinalMatch[2] ? Number(ordinalMatch[2]) : ordinalMap[(ordinalMatch[1] || "").toLowerCase()]) : null;
-
-      if (replacementIntent && targetDoubt && /line\s*cod|technique|waveform|graph|draw|coding/i.test(asked)) {
-        const existing = plan?.steps || [];
-        const sectionPattern = new RegExp("^(Doubt|Answer)\\s+" + String(targetDoubt).padStart(2, "0") + "(?:\\b|[.\\s—-])");
-        const matchingIndexes = existing.map((step, index) => sectionPattern.test(step.title) ? index : -1).filter((index) => index >= 0);
-        if (!matchingIndexes.length) {
-          setAnswer("I couldn't find Question " + targetDoubt + " in the current board, so I haven't deleted anything. Check the lesson sidebar and tell me its exact heading.");
-          return;
-        }
-        const insertAt = Math.min(...matchingIndexes);
-        const replacementSteps = createWaveformDoubtSteps(material, asked, targetDoubt);
-        if (!replacementSteps) {
-          setAnswer("I found Question " + targetDoubt + ", but couldn't identify a supported line-coding sequence in the uploaded material. Nothing was deleted.");
-          return;
-        }
-        const nextSteps = existing.filter((step) => !sectionPattern.test(step.title));
-        const insertionIndex = Math.min(insertAt, nextSteps.length);
-        nextSteps.splice(insertionIndex, 0, ...replacementSteps);
-
-        // Remove the accidental latest doubt page when it is clearly just an instruction to edit another question.
-        const accidentalInstructionPattern = /^Doubt\s+\d{2}\s+—\s+.*\b(delete|remove|replace|overwrite)\b/i;
-        const cleanedSteps = nextSteps.filter((step) => !accidentalInstructionPattern.test(step.title));
-        setPlan((current) => current ? { ...current, steps: cleanedSteps } : current);
-        setStepIndex(insertionIndex);
-        setAnswer("Replaced all pages belonging to Question " + targetDoubt + " with the step-by-step line-coding techniques and waveform graphs. Other lesson pages were kept.");
+      // Keep the existing deterministic line-coding renderer; do not ask the model to guess waveforms.
+      const doubtNumber = plan.steps.filter((step) => step.title.startsWith("Doubt ")).length + 1;
+      const waveformSteps = createWaveformDoubtSteps(material, asked, doubtNumber);
+      if (waveformSteps) {
+        const insertAt = stepIndex + 1;
+        setPlan((existing) => {
+          if (!existing) return existing;
+          const steps = [...existing.steps];
+          steps.splice(insertAt, 0, ...waveformSteps);
+          return { ...existing, steps };
+        });
+        setStepIndex(insertAt);
+        setAnswer("Added the waveform explanation and deterministic diagrams as new lesson slides.");
         setQuestion("");
         return;
       }
 
-      const doubtNumber = plan ? plan.steps.filter((step) => step.title.startsWith("Doubt ")).length + 1 : 1;
-      const waveformSteps = createWaveformDoubtSteps(material, asked, doubtNumber);
-      if (waveformSteps) {
-        setPlan((existing) => existing ? { ...existing, steps: [...existing.steps, ...waveformSteps] } : existing);
-        setStepIndex(plan ? plan.steps.length : 0);
-        setAnswer("Added a new doubt section to the lesson board: " + asked);
-        setQuestion("");
-      } else {
-        const explanation = await answerLocalQuestion(model, material, currentStep, asked, provider);
-        const doubtIntro: LessonStep = {
-          title: "Doubt " + String(doubtNumber).padStart(2, "0") + " — " + asked.slice(0, 80),
-          explanation: "Your question has been added to the lesson. The following page contains the teacher's answer.",
-          boardPoints: ["Question: " + asked, "Original lesson pages remain unchanged."]
+      const action = await runClassroomAgent(model, material, plan, stepIndex, asked, provider);
+      setAnswer(action.reply);
+
+      if (action.intent === "append_slide") {
+        const step = action.step as Partial<LessonStep>;
+        const nextStep: LessonStep = {
+          title: step.title || "New explanation",
+          explanation: step.explanation || action.reply,
+          boardPoints: step.boardPoints || [],
+          equation: step.equation,
+          diagramNodes: step.diagramNodes,
+          example: step.example,
+          checkQuestion: step.checkQuestion,
+          simulation: step.simulation,
         };
-        const doubtAnswer: LessonStep = {
-          title: "Answer " + String(doubtNumber).padStart(2, "0") + " — Explanation",
-          explanation,
-          boardPoints: ["This answer was appended as a new page. Your earlier lesson pages have been preserved."]
-        };
-        setPlan((existing) => existing ? { ...existing, steps: [...existing.steps, doubtIntro, doubtAnswer] } : existing);
-        setStepIndex(plan ? plan.steps.length : 0);
-        setAnswer("Added your doubt and its explanation as a new lesson-board page.");
-        setQuestion("");
+        const insertAt = Math.min(stepIndex + 1, plan.steps.length);
+        setPlan((existing) => {
+          if (!existing) return existing;
+          const steps = [...existing.steps];
+          steps.splice(insertAt, 0, nextStep);
+          return { ...existing, steps };
+        });
+        setStepIndex(insertAt);
+        setAnswer(action.reply || "Created a new lesson slide.");
+      } else if (action.intent === "edit_slide") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0) {
+          setAnswer("I couldn't find the slide named \"" + action.targetSlideTitle + "\". No slide was changed. Please use its exact title or select it first.");
+        } else {
+          const patch = action.step as Partial<LessonStep>;
+          setPlan((existing) => {
+            if (!existing) return existing;
+            return {
+              ...existing,
+              steps: existing.steps.map((step, index) => index === targetIndex
+                ? { ...step, ...patch, simulation: patch.simulation || step.simulation, waveform: patch.waveform || step.waveform }
+                : step),
+            };
+          });
+          setStepIndex(targetIndex);
+          setAnswer("Updated \"" + plan.steps[targetIndex].title + "\". Other slides were left unchanged.");
+        }
+      } else if (action.intent === "delete_slide") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0) {
+          setAnswer("I couldn't identify the slide to delete. Nothing was removed.");
+        } else if (plan.steps.length <= 1) {
+          setAnswer("The lesson must keep at least one slide. Nothing was removed.");
+        } else {
+          setPlan((existing) => existing ? { ...existing, steps: existing.steps.filter((_, index) => index !== targetIndex) } : existing);
+          setStepIndex(Math.max(0, Math.min(targetIndex, plan.steps.length - 2)));
+          setAnswer("Removed the requested slide. All other slides were preserved.");
+        }
+      } else if (action.intent === "add_simulation") {
+        const spec = action.simulation;
+        if (action.placement === "ask") {
+          setPendingSimulation(spec);
+          setAnswer(action.reply || "Where should I place this simulation?");
+        } else {
+          const placement = action.placement === "current" ? "current" : "next";
+          placePendingSimulation(spec, placement);
+          if (placement === "current") setAnswer("Added the interactive simulation to the current slide.");
+          else setAnswer("Created a new slide with the interactive simulation.");
+        }
+      } else if (action.intent === "modify_simulation") {
+        const target = action.targetSlideTitle?.toLowerCase();
+        const targetIndex = !target || target === "current" || target === "this slide"
+          ? stepIndex
+          : plan.steps.findIndex((step) => step.title.toLowerCase() === target || step.title.toLowerCase().includes(target));
+        if (targetIndex < 0 || !plan.steps[targetIndex]?.simulation) {
+          setAnswer("I couldn't find an interactive simulation on that slide, so nothing was changed. Ask me to create one first.");
+        } else {
+          setPlan((existing) => existing ? {
+            ...existing,
+            steps: existing.steps.map((step, index) => index === targetIndex ? { ...step, simulation: action.simulation } : step),
+          } : existing);
+          setStepIndex(targetIndex);
+          setAnswer("Updated the simulation parameters. The outputs will recalculate in the browser.");
+        }
       }
-    } catch (error) { setAnswer("Local AI is unavailable: " + (error instanceof Error ? error.message : "connection failed")); }
-    finally { setBusy(false); }
+      setQuestion("");
+    } catch (error) {
+      setAnswer("Local AI is unavailable or returned an invalid action: " + (error instanceof Error ? error.message : "connection failed"));
+    } finally {
+      setBusy(false);
+    }
   }
   async function checkStudentAnswer() {
     if (!material || !currentStep || !studentAnswer.trim()) return;
@@ -635,6 +717,14 @@ export default function ClassroomPage() {
                 <button onClick={() => void askTeacher()} disabled={busy || !question.trim()} className="rounded-lg bg-blue-600 p-2 text-white disabled:opacity-40"><Send size={15}/></button>
               </div>
               {answer && <div role="status" className="mt-3 whitespace-pre-wrap rounded-lg bg-emerald-400/10 p-3 text-xs leading-5 text-emerald-100">{answer}</div>}
+              {pendingSimulation && <div className="mt-3 rounded-xl border border-blue-400/30 bg-blue-400/5 p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-100">Where should I place this simulation?</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => placePendingSimulation(pendingSimulation, "current")} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Current slide</button>
+                  <button onClick={() => placePendingSimulation(pendingSimulation, "next")} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-slate-100">New slide</button>
+                </div>
+                <button onClick={() => setPendingSimulation(null)} className="mt-2 w-full rounded-lg px-3 py-1.5 text-[11px] text-slate-400 hover:bg-white/5">Cancel</button>
+              </div>}
               <div className="mt-5 border-t border-white/10 pt-4">
                 <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Check understanding</p>
                 <p className="mb-2 text-xs leading-5 text-slate-300">{currentStep.checkQuestion || "Explain the key idea in your own words."}</p>
