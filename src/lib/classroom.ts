@@ -35,7 +35,7 @@ export const CLASSROOM_LIMITS = {
   extractedCharacters: 300_000,
 } as const;
 const MAX_TEXT_CHARS = 100_000;
-const MEDIA_SERVICE_URL = "http://127.0.0.1:8000";
+const MEDIA_SERVICE_URL = "http://127.0.0.1:8765";
 const OLLAMA_URL = "http://127.0.0.1:11434";
 
 function extensionOf(name: string): string { return name.split(".").pop()?.toLowerCase() || ""; }
