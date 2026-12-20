@@ -598,7 +598,7 @@ export default function ClassroomPage() {
     setStatus("Preparing your complete lesson PDF…");
     try {
       const blob = await createLessonPdf(plan, material);
-      const safeTitle = plan.title.replace(/[<>:"/\\|?*\\x00-\\x1F]/g, "-").replace(/\\s+/g, " ").slice(0, 80) || "TraceX lesson";
+      const safeTitle = Array.from(plan.title).map((character) => { const code = character.charCodeAt(0); return '< >:"/|?*'.replace("< ", "<").includes(character) || code === 92 || code < 32 ? "-" : character; }).join("").split(" ").filter(Boolean).join(" ").slice(0, 80) || "TraceX lesson";
       const fileName = safeTitle + ".pdf";
       const file = new File([blob], fileName, { type: "application/pdf" });
       const shareNav = navigator as Navigator & {
