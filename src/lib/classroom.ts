@@ -368,12 +368,28 @@ export async function createLessonPlan(model: string, material: ExtractedMateria
     material.text.slice(0, 24_000),
     "SOURCE CONTENT END. Every lesson title, explanation, board point, equation, example and visual must be traceable to this source. Before returning JSON, check that the lesson subject matches the source document."
   ].join("\n\n");
-  const raw = await askSelectedModel(model, prompt, true, provider);
-  const plan = parsePlan(raw, material);
+  let raw = await askSelectedModel(model, prompt, true, provider);
+  let plan = parsePlan(raw, material);
   if (!plan) throw new Error("The model replied, but its lesson plan was not valid JSON. Try again or choose another local model.");
+
   const isSubstantialSource = material.pagesOrSlides >= 10 && material.text.length >= 2_500;
   if (isSubstantialSource && plan.steps.length < 11) {
-    throw new Error("The model produced only " + plan.steps.length + " steps. This document needs an 11-step lesson, so TraceX stopped instead of padding it with repeated or invented content. Try a stronger local model or a clearer source scan.");
+    const expansionPrompt = [
+      "You are repairing an incomplete lesson outline. Return a complete valid JSON lesson with EXACTLY 11 ordered, non-redundant teaching steps.",
+      "Do not add unrelated topics or repeat the same explanation. Split broad sections into meaningful subtopics, worked derivations, circuit operating intervals, waveform interpretation and source-based practice questions only when they are supported by the source.",
+      "Every step must include sourcePages with original 1-based page numbers, and a visualScene. Use a plot only when numeric values are stated in the source. Do not invent circuit connections or numerical values.",
+      "Keep the original lesson subject and all correct content from the draft. Return JSON only.",
+      "INCOMPLETE DRAFT:\n" + raw.slice(0, 14_000),
+      "SOURCE DOCUMENT: " + material.name + " (" + material.pagesOrSlides + " pages).",
+      "SOURCE TEXT:\n" + material.text.slice(0, 18_000),
+    ].join("\n\n");
+    raw = await askSelectedModel(model, expansionPrompt, true, provider);
+    plan = parsePlan(raw, material);
+  }
+
+  if (!plan) throw new Error("The local model could not produce a valid lesson structure. Try again with a supported local model.");
+  if (isSubstantialSource && plan.steps.length < 11) {
+    throw new Error("The local model still produced only " + plan.steps.length + " steps after an expansion pass. TraceX stopped rather than padding the lesson with repeated or invented content. We need a stronger local model or clearer source extraction for this document.");
   }
   return { ...plan, source: provider };
 }
