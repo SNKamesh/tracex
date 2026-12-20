@@ -1,4 +1,4 @@
-import type { FlowScene, PlotScene, SceneEdge, SceneNode, VisualSceneSpec } from "./SceneSpec";
+import type { CircuitScene, FlowScene, PlotScene, SceneEdge, SceneNode, VisualSceneSpec } from "./SceneSpec";
 
 const MAX_NODES = 24;
 const MAX_SERIES = 8;
@@ -85,6 +85,59 @@ export function validateScene(input: unknown): SceneValidation {
     return { ok: true, scene: input as unknown as PlotScene };
   }
 
-  errors.push("Unknown scene kind. Supported kinds: flow and plot.");
+  if (input.kind === "circuit") {
+    const width = input.width;
+    const height = input.height;
+    if (!finite(width) || width < 240 || width > 1600 || !finite(height) || height < 180 || height > 1200) {
+      errors.push("Circuit scene dimensions must be between 240×180 and 1600×1200.");
+    }
+    if (!Array.isArray(input.components) || input.components.length < 1 || input.components.length > 48) {
+      errors.push("Circuit scenes require 1–48 components.");
+    }
+    if (!Array.isArray(input.wires) || input.wires.length > 96) {
+      errors.push("Circuit scenes allow up to 96 wire paths.");
+    }
+    const maxX = finite(width) ? width : 1600;
+    const maxY = finite(height) ? height : 1200;
+    const componentIds = new Set<string>();
+    const supportedKinds = new Set(["ac-source", "dc-source", "resistor", "capacitor", "inductor", "diode", "zener-diode", "ground", "switch"]);
+    for (const raw of (Array.isArray(input.components) ? input.components : []) as unknown[]) {
+      if (!isRecord(raw) || !boundedText(raw.id, 64) || !boundedText(raw.kind, 32) || !supportedKinds.has(raw.kind)) {
+        errors.push("Each circuit component needs a unique id and an allowed electrical symbol.");
+        continue;
+      }
+      if (componentIds.has(raw.id)) errors.push("Duplicate circuit component id: " + raw.id + ".");
+      componentIds.add(raw.id);
+      if (!finite(raw.x) || !finite(raw.y) || raw.x < 0 || raw.y < 0 || raw.x > maxX || raw.y > maxY) {
+        errors.push("Circuit component coordinates must be inside the scene.");
+      }
+      if (raw.rotation !== undefined && ![0, 90, 180, 270].includes(raw.rotation as number)) {
+        errors.push("Circuit component rotation must be 0, 90, 180 or 270 degrees.");
+      }
+      if (raw.label !== undefined && !boundedText(raw.label, 80)) errors.push("Circuit component labels must be 1–80 characters.");
+      if (raw.state !== undefined && raw.state !== "on" && raw.state !== "off") errors.push("Diode state must be on or off.");
+    }
+    const wireIds = new Set<string>();
+    for (const raw of (Array.isArray(input.wires) ? input.wires : []) as unknown[]) {
+      if (!isRecord(raw) || !boundedText(raw.id, 64) || !Array.isArray(raw.points) || raw.points.length < 2 || raw.points.length > 24) {
+        errors.push("Each circuit wire needs an id and 2–24 points.");
+        continue;
+      }
+      if (wireIds.has(raw.id)) errors.push("Duplicate circuit wire id: " + raw.id + ".");
+      wireIds.add(raw.id);
+      for (const point of raw.points) {
+        if (!isRecord(point) || !finite(point.x) || !finite(point.y) || point.x < 0 || point.y < 0 || point.x > maxX || point.y > maxY) {
+          errors.push("Circuit wire points must be finite and inside the scene.");
+          break;
+        }
+      }
+      if (raw.current !== undefined && typeof raw.current !== "boolean") errors.push("Circuit wire current flag must be boolean.");
+    }
+    if (input.description !== undefined && !boundedText(input.description, 500)) errors.push("Description is too long.");
+    if (errors.length) return { ok: false, errors };
+    return { ok: true, scene: input as unknown as CircuitScene };
+  }
+
+  errors.push("Unknown scene kind. Supported kinds: flow, plot and circuit.");
   return { ok: false, errors };
 }
