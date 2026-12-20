@@ -486,10 +486,13 @@ function buildDiodeCircuitsSteps(): LessonStep[] {
         "Practice steady-state output sketches for sinusoidal and square-wave inputs.",
         "For the RC transient question, use the stated R, C, period and initial condition rather than a steady-state shortcut.",
         "For the Zener limiter question, apply the given forward drop and Zener breakdown voltage; do not use clamper equations.",
+        "GATE-style pulse-train problem: 10 V amplitude, 20 nF capacitor and 500 kΩ load, with the ON/OFF intervals stated on the source slide.",
+        "RC transient problem: 10 V square wave, T = 4 ms, R = 500 Ω, C = 10 µF, initially uncharged; find Vc at 3 ms.",
+        "Separate Zener limiter problem: 1 kΩ series resistor, 0.7 V forward drop and 6.8 V Zener breakdown. Do not model it as a clamper.",
         "Applications noted in the lecture: electron gun and negative gas ionizer."
       ],
       checkQuestion: "Why is the Zener limiter problem solved with a different circuit model from the clamper problems?",
-      sourcePages: [11, 12, 22, 23, 24, 25, 26, 27]
+      sourcePages: [24, 26, 27, 21, 11, 12, 22, 23, 25]
     }
   ];
 }
