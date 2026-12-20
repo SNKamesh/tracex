@@ -221,6 +221,18 @@ export async function askLocalModel(model: string, prompt: string, json = false)
   return content.trim();
 }
 
+function normaliseDiagramNodes(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const labels = value.map((item) => {
+    if (typeof item === "string") return item.trim();
+    if (!item || typeof item !== "object" || Array.isArray(item)) return "";
+    const node = item as Record<string, unknown>;
+    const label = node.label ?? node.text ?? node.title ?? node.name ?? node.description;
+    return typeof label === "string" ? label.trim() : "";
+  }).filter((label): label is string => label.length > 0).slice(0, 8);
+  return labels.length ? labels : undefined;
+}
+
 function parsePlan(raw: string, material: ExtractedMaterial): LessonPlan | null {
   try {
     const cleaned = raw.replace(new RegExp("^\s{0,3}" + String.fromCharCode(96, 96, 96) + "(?:json)?\s*", "i"), "").replace(new RegExp("\s*" + String.fromCharCode(96, 96, 96) + "\s*$"), "");
@@ -231,7 +243,7 @@ function parsePlan(raw: string, material: ExtractedMaterial): LessonPlan | null 
       explanation: String(step.explanation || step.narration || "").slice(0, 3500),
       boardPoints: Array.isArray(step.boardPoints) ? step.boardPoints.map(String).slice(0, 6) : [],
       equation: typeof step.equation === "string" ? step.equation.slice(0, 500) : undefined,
-      diagramNodes: Array.isArray(step.diagramNodes) ? step.diagramNodes.map(String).slice(0, 5) : undefined,
+      diagramNodes: normaliseDiagramNodes(step.diagramNodes),
       example: typeof step.example === "string" ? step.example.slice(0, 1200) : undefined,
       checkQuestion: typeof step.checkQuestion === "string" ? step.checkQuestion.slice(0, 500) : undefined,
       simulation: normaliseSimulation(step.simulation),
@@ -421,7 +433,7 @@ function normaliseAgentStep(value: unknown): Partial<LessonStep> | undefined {
     explanation,
     boardPoints: Array.isArray(item.boardPoints) ? item.boardPoints.map(String).slice(0, 8) : [],
     equation: typeof item.equation === "string" ? item.equation.slice(0, 700) : undefined,
-    diagramNodes: Array.isArray(item.diagramNodes) ? item.diagramNodes.map(String).slice(0, 8) : undefined,
+    diagramNodes: normaliseDiagramNodes(item.diagramNodes),
     example: typeof item.example === "string" ? item.example.slice(0, 1600) : undefined,
     checkQuestion: typeof item.checkQuestion === "string" ? item.checkQuestion.slice(0, 500) : undefined,
     simulation: normaliseSimulation(item.simulation),
