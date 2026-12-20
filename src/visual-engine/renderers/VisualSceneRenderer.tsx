@@ -1,5 +1,5 @@
 import React from "react";
-import type { FlowScene, PlotScene, VisualSceneSpec } from "../core/SceneSpec";
+import type { CircuitComponent, CircuitScene, FlowScene, PlotScene, VisualSceneSpec } from "../core/SceneSpec";
 
 type Props = { scene: VisualSceneSpec; className?: string };
 
@@ -28,6 +28,69 @@ function FlowRenderer({ scene }: { scene: FlowScene }) {
       return <g key={node.id}><rect x={p.x} y={p.y} width={nodeWidth} height={nodeHeight} rx="16" fill="#eff6ff" stroke="#93c5fd" strokeWidth="2"/>
         <text x={width / 2} y={p.y + 38} textAnchor="middle" fontSize="18" fontWeight="600" fill="#1e3a8a">{node.label.length > 64 ? node.label.slice(0, 61) + "…" : node.label}</text></g>;
     })}
+  </svg>;
+}
+
+function CircuitSymbol({ component }: { component: CircuitComponent }) {
+  const stateColor = component.state === "on" ? "#15803d" : component.state === "off" ? "#be123c" : "#334155";
+  const strokeWidth = 2.8;
+  const base = { fill: "none", stroke: stateColor, strokeWidth, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+
+  let symbol: React.ReactNode;
+  switch (component.kind) {
+    case "resistor":
+      symbol = <g {...base}><path d="M-38 0 H-27 L-20 -12 L-10 12 L0 -12 L10 12 L20 -12 L27 0 H38"/></g>;
+      break;
+    case "capacitor":
+      symbol = <g {...base}><path d="M-38 0 H-8 M-8 -19 V19 M8 -19 V19 M8 0 H38"/></g>;
+      break;
+    case "inductor":
+      symbol = <g {...base}><path d="M-38 0 H-27 M27 0 H38"/><path d="M-27 0 C-27 -23 -9 -23 -9 0 C-9 -23 9 -23 9 0 C9 -23 27 -23 27 0"/></g>;
+      break;
+    case "ac-source":
+      symbol = <g {...base}><circle r="19" fill="#fff"/><path d="M-13 0 C-9 -12 -4 -12 0 0 S9 12 13 0"/></g>;
+      break;
+    case "dc-source":
+      symbol = <g {...base}><circle r="19" fill="#fff"/><path d="M-9 -6 H-1 M-5 -10 V-2 M5 6 H13"/></g>;
+      break;
+    case "diode":
+      symbol = <g {...base}><path d="M-38 0 H-14 M-14 -15 L12 0 L-14 15 Z" fill={component.state === "on" ? "#dcfce7" : "#dbeafe"}/><path d="M12 -18 V18 M12 0 H38"/></g>;
+      break;
+    case "zener-diode":
+      symbol = <g {...base}><path d="M-38 0 H-14 M-14 -15 L12 0 L-14 15 Z" fill={component.state === "on" ? "#dcfce7" : "#dbeafe"}/><path d="M12 -18 L18 -13 M12 18 L18 13 M12 -18 V18 M18 0 H38"/></g>;
+      break;
+    case "ground":
+      symbol = <g {...base}><path d="M0 -23 V0 M-20 0 H20 M-13 7 H13 M-6 14 H6"/></g>;
+      break;
+    case "switch":
+      symbol = <g {...base}><path d="M-38 0 H-18 M18 0 H38"/><circle cx="-18" cy="0" r="3" fill={stateColor}/><circle cx="18" cy="0" r="3" fill={stateColor}/><path d={component.state === "on" ? "M-18 0 H18" : "M-18 0 L12 -17"}/></g>;
+      break;
+    default:
+      symbol = null;
+  }
+
+  return <g transform={`translate(${component.x} ${component.y}) rotate(${component.rotation || 0})`}>
+    {symbol}
+    {component.label && <text x="0" y="39" textAnchor="middle" fontSize="13" fontWeight="600" fill="#0f172a">{component.label}</text>}
+    {component.state && component.kind !== "switch" && <text x="0" y="-28" textAnchor="middle" fontSize="10" fontWeight="700" fill={stateColor}>{component.state.toUpperCase()}</text>}
+  </g>;
+}
+
+function CircuitRenderer({ scene }: { scene: CircuitScene }) {
+  return <svg viewBox={`0 0 ${scene.width} ${scene.height}`} role="img" aria-label={scene.title} className="h-auto w-full">
+    <rect x="1" y="1" width={scene.width - 2} height={scene.height - 2} rx="12" fill="#fff" stroke="#e2e8f0"/>
+    {scene.wires.map((wire) => <polyline
+      key={wire.id}
+      points={wire.points.map((point) => `${point.x},${point.y}`).join(" ")}
+      fill="none"
+      stroke={wire.current ? "#16a34a" : "#334155"}
+      strokeWidth={wire.current ? 3.5 : 2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeDasharray={wire.current ? "8 6" : undefined}
+      className={wire.current ? "animate-pulse" : undefined}
+    />)}
+    {scene.components.map((component) => <CircuitSymbol key={component.id} component={component}/>)}
   </svg>;
 }
 
@@ -63,6 +126,6 @@ function PlotRenderer({ scene }: { scene: PlotScene }) {
 export default function VisualSceneRenderer({ scene, className = "" }: Props) {
   return <section className={`my-6 rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm ${className}`}>
     <header className="mb-3"><h3 className="text-base font-bold">{scene.title}</h3>{scene.description && <p className="mt-1 text-sm text-slate-600">{scene.description}</p>}</header>
-    {scene.kind === "flow" ? <FlowRenderer scene={scene}/> : <PlotRenderer scene={scene}/>}
+    {scene.kind === "flow" ? <FlowRenderer scene={scene}/> : scene.kind === "plot" ? <PlotRenderer scene={scene}/> : <CircuitRenderer scene={scene}/>}
   </section>;
 }
