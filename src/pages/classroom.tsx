@@ -100,8 +100,9 @@ function WaveformDiagram({ waveform }: { waveform: NonNullable<LessonStep["wavef
   );
 }
 
-function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; styleId: string; onSimulationCommit?: (spec: SimulationSpec) => void }) {
+function StepBoard({ step, styleId, pageImages = [], onSimulationCommit }: { step: LessonStep; styleId: string; pageImages?: NonNullable<ExtractedMaterial["pageImages"]>; onSimulationCommit?: (spec: SimulationSpec) => void }) {
   const style = WRITING_STYLES.find((item) => item.id === styleId) || WRITING_STYLES[0];
+  const sourcePages = (step.sourcePages || []).map((page) => pageImages.find((image) => image.page === page)).filter((image): image is NonNullable<typeof image> => Boolean(image)).slice(0, 3);
   return (
     <div className="classroom-board min-h-[520px] rounded-2xl border border-slate-200 bg-[#fffefa] p-6 text-slate-900 shadow-xl sm:p-10">
       <div className="mb-7 flex items-center justify-between gap-3 border-b border-blue-100 pb-4">
@@ -111,11 +112,20 @@ function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; st
       <div style={{ fontFamily: style.family } as CSSProperties}>
         <h2 className="classroom-write mb-6 text-3xl font-bold leading-tight text-blue-950 sm:text-4xl">{step.title}</h2>
         <p className="classroom-write whitespace-pre-wrap text-lg leading-9 text-slate-800">{step.explanation}</p>
+        {sourcePages.length > 0 && <div className="my-6 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-500">Original lecture reference</div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {sourcePages.map((image) => <figure key={image.page} className="min-w-0">
+              <img src={image.dataUrl} alt={"Original lecture PDF page " + image.page} loading="lazy" className="h-auto max-h-[520px] w-full rounded-lg border border-slate-200 object-contain"/>
+              <figcaption className="mt-1 text-center text-xs text-slate-500">Source PDF · page {image.page}</figcaption>
+            </figure>)}
+          </div>
+        </div>}
         {step.boardPoints.length > 0 && <div className="my-7 space-y-3">
           {step.boardPoints.map((point, index) => <div className="classroom-write flex gap-3 text-lg leading-8" key={index}><span className="font-bold text-blue-700">✦</span><span>{point}</span></div>)}
         </div>}
         {step.waveform && <WaveformDiagram waveform={step.waveform}/>}
-      {/clamper/i.test(step.title + " " + step.explanation) && !/zener|limiter/i.test(step.title + " " + step.explanation) && <DiodeClamperSimulation title={step.title}/>}
+      {/clamper/i.test(step.title + " " + step.explanation) && !/zener|limiter/i.test(step.title + " " + step.explanation) && <DiodeClamperSimulation key={step.title} title={step.title}/>}
         {step.equation && <div className="my-7 rounded-xl border border-blue-200 bg-blue-50/70 px-5 py-6 text-center">
           <div className="mb-2 text-xs font-bold uppercase tracking-widest text-blue-700">Key equation</div>
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
@@ -201,7 +211,7 @@ export default function ClassroomPage() {
     if (!draftRestored) return;
     try {
       if (material && plan) {
-        window.localStorage.setItem("tracex-classroom-draft-v2", JSON.stringify({ material, plan, stepIndex, savedAt: Date.now() }));
+        window.localStorage.setItem("tracex-classroom-draft-v2", JSON.stringify({ material: material ? { ...material, pageImages: undefined } : null, plan, stepIndex, savedAt: Date.now() }));
       } else {
         window.localStorage.removeItem("tracex-classroom-draft-v2");
       }
@@ -389,7 +399,7 @@ export default function ClassroomPage() {
       }
       const combined = extracted.map((item) => "SOURCE: " + item.name + " [" + item.kind + "]\\n\\n" + item.text).join("\\n\\n--- NEXT SOURCE ---\\n\\n").slice(0, CLASSROOM_LIMITS.extractedCharacters);
       if (!combined.trim()) throw new Error("No readable content was extracted.");
-      setMaterial({ name: files.length === 1 ? files[0].name : files.length + " source files", kind: files.length === 1 ? extracted[0].kind : "Combined material", text: combined, pagesOrSlides: extracted.reduce((sum, item) => sum + item.pagesOrSlides, 0) });
+      setMaterial({ name: files.length === 1 ? files[0].name : files.length + " source files", kind: files.length === 1 ? extracted[0].kind : "Combined material", text: combined, pagesOrSlides: extracted.reduce((sum, item) => sum + item.pagesOrSlides, 0), pageImages: files.length === 1 ? extracted[0].pageImages : undefined });
       setUploadProgress(100);
       setStatus("Processed " + files.length + " file(s). Combined source: " + combined.length.toLocaleString() + " characters. Original files stay on this device.");
     } catch (error) {
@@ -825,7 +835,7 @@ export default function ClassroomPage() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={autoAdvance} onChange={(event) => setAutoAdvance(event.target.checked)}/> Auto-advance</label>
         </div>}
         <main className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle} onSimulationCommit={(spec) => setPlan((existing) => existing ? { ...existing, steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step) } : existing)}/></div></section>
+          <section className="min-h-0 overflow-y-auto bg-[#e9edf3] p-3 sm:p-7"><div className="mx-auto max-w-5xl"><StepBoard step={currentStep} styleId={writingStyle} pageImages={material?.pageImages || []} onSimulationCommit={(spec) => setPlan((existing) => existing ? { ...existing, steps: existing.steps.map((step, index) => index === stepIndex ? { ...step, simulation: spec } : step) } : existing)}/></div></section>
           <aside className="flex min-h-0 flex-col border-l border-white/10 bg-[#101a2b]">
             <div className="border-b border-white/10 p-4">
               <p className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">Lesson progress</p>
