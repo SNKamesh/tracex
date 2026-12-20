@@ -70,7 +70,7 @@ function describeScene(step: LessonStep): string[] {
     "Canvas: " + scene.width + " x " + scene.height,
     "Components: " + scene.components.map((component) => component.kind + (component.label ? " (" + component.label + ")" : "") + (component.state ? " [" + component.state.toUpperCase() + "]" : "")).join("; "),
     "Wire paths: " + scene.wires.length,
-  ];;
+  ];
 }
 
 function stepDetails(step: LessonStep): string[] {
