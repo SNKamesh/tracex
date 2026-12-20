@@ -114,7 +114,7 @@ function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; st
           {step.boardPoints.map((point, index) => <div className="classroom-write flex gap-3 text-lg leading-8" key={index}><span className="font-bold text-blue-700">✦</span><span>{point}</span></div>)}
         </div>}
         {step.waveform && <WaveformDiagram waveform={step.waveform}/>}
-      {/clamper/i.test(step.title) && <DiodeClamperSimulation title={step.title}/>}
+      {/clamper/i.test(step.title + " " + step.explanation) && !/zener|limiter/i.test(step.title + " " + step.explanation) && <DiodeClamperSimulation title={step.title}/>}
         {step.equation && <div className="my-7 rounded-xl border border-blue-200 bg-blue-50/70 px-5 py-6 text-center">
           <div className="mb-2 text-xs font-bold uppercase tracking-widest text-blue-700">Key equation</div>
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
