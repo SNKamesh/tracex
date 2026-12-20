@@ -83,8 +83,8 @@ function solveClamper(
 }
 
 export default function DiodeClamperSimulation({ title }: Props) {
-  const [negative, setNegative] = useState(/negative\\s+(?:diode\\s+)?clamper/i.test(title));
-  const inputInverted = /negative\\s+input/i.test(title);
+  const [negative, setNegative] = useState(/negative\s++(?:diode\\s+)?clamper/i.test(title));
+  const inputInverted = /negative\s++input/i.test(title);
   const inputKind: InputKind = /square/i.test(title)
     ? "square"
     : /pulse/i.test(title)
