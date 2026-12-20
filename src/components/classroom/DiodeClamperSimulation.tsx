@@ -15,6 +15,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
   const waveform: WaveformKind = square ? "square" : pulse ? "pulse" : "sine";
   const isZenerTitle = /zener/i.test(title);
   const polarity = negative ? -1 : 1;
+  const clampShift = negative ? -peak : waveform === "pulse" ? 0.15 * peak : peak;
 
   // The chart uses a fixed voltage scale. Increasing Vm therefore visibly
   // increases the plotted amplitude instead of silently zooming the axis.
@@ -31,7 +32,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
     // Ideal large-RC clamper approximation:
     // positive clamper shifts the negative input peak to 0 V;
     // negative clamper shifts the positive input peak to 0 V.
-    const output = input + polarity * peak;
+    const output = input + clampShift;
     return { x, input, output };
   }), [peak, frequency, phase, waveform, polarity]);
 
@@ -46,7 +47,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
     : waveform === "pulse" ? (phase % 1 < 0.25 ? peak : -0.15 * peak)
       : peak * Math.sin(phaseAngle);
   const diodeConducting = negative ? phaseInput > peak * 0.8 : phaseInput < -peak * 0.8;
-  const shift = polarity * peak;
+  const shift = clampShift;
   const waveformLabel = waveform === "square" ? "Square-wave input" : waveform === "pulse" ? "Pulse input" : "Sinusoidal input";
 
   return (
@@ -115,7 +116,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
           </div>
           <label className="mt-3 block text-sm text-slate-700">Waveform phase <strong>{Math.round(phase * 100)}%</strong><input className="mt-2 w-full accent-blue-600" type="range" min="0" max="1" step="0.01" value={phase} onChange={(event) => setPhase(Number(event.target.value))}/></label>
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <div className="rounded-lg bg-blue-50 p-3"><div className="text-xs text-blue-700">Input peak</div><div className="text-lg font-bold text-blue-950">±{peak.toFixed(1)} V</div></div>
+            <div className="rounded-lg bg-blue-50 p-3"><div className="text-xs text-blue-700">Input peak</div><div className="text-lg font-bold text-blue-950">{waveform === "pulse" ? peak.toFixed(1) + " V" : "±" + peak.toFixed(1) + " V"}</div></div>
             <div className="rounded-lg bg-rose-50 p-3"><div className="text-xs text-rose-700">Ideal DC shift</div><div className="text-lg font-bold text-rose-950">{shift > 0 ? "+" : ""}{shift.toFixed(1)} V</div></div>
           </div>
         </div>
