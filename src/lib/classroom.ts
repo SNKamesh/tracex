@@ -237,7 +237,7 @@ function buildFallbackFlowScene(step: { title: string; explanation: string; boar
   // Honest concept-map fallback from lesson content; this is not a physics simulation.
   const labels = (step.diagramNodes?.length ? step.diagramNodes : step.boardPoints)
     .map((value) => String(value).trim()).filter(Boolean).slice(0, 6);
-  const fallbackLabels = labels.length >= 2 ? labels : [step.title, ...step.explanation.split(/(?<=[.!?])\\s+/).map((part) => part.trim()).filter(Boolean).slice(0, 3)];
+  const fallbackLabels = labels.length >= 2 ? labels : [step.title, ...step.explanation.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean).slice(0, 3)];
   const nodes = fallbackLabels.slice(0, 6).map((label, nodeIndex) => ({
     id: "step-" + (index + 1) + "-node-" + (nodeIndex + 1),
     label: label.slice(0, 180),
