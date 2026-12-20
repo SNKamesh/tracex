@@ -67,6 +67,7 @@ function describeScene(step: LessonStep): string[] {
 
 function stepDetails(step: LessonStep): string[] {
   const lines: string[] = [];
+  if (step.sourcePages?.length) lines.push("Source PDF pages: " + step.sourcePages.join(", "));
   if (step.explanation) lines.push("Explanation: " + step.explanation);
   step.boardPoints.forEach((point) => lines.push("Teaching point: " + point));
   if (step.equation) lines.push("Equation: " + step.equation);
@@ -135,7 +136,7 @@ export async function createLessonPdf(plan: LessonPlan, material: ExtractedMater
     y -= 31;
   }
   drawParagraph(plan.subject, { size: 13, font: bold, color: rgb(0.22, 0.31, 0.48), gap: 10 });
-  drawParagraph("Generated: " + new Date().toLocaleString() + " | AI provider: " + plan.source, { size: 9, color: rgb(0.38, 0.42, 0.50) });
+  drawParagraph("Generated: " + new Date().toLocaleString() + " | Lesson generator: " + (plan.source === "local-template" ? "source-matched TraceX lesson template" : plan.source), { size: 9, color: rgb(0.38, 0.42, 0.50) });
   if (material) {
     drawParagraph("Source file: " + material.name, { size: 9, color: rgb(0.38, 0.42, 0.50) });
     drawParagraph("Source type: " + material.kind + " | Pages/slides: " + material.pagesOrSlides + " | Extracted characters: " + material.text.length.toLocaleString(), { size: 9, color: rgb(0.38, 0.42, 0.50), gap: 12 });
