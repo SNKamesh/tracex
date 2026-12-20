@@ -13,7 +13,7 @@ type Sample = {
 const DISPLAY_SECONDS = 2;
 const SAMPLES_PER_CYCLE = 160;
 const WARMUP_CYCLES = 8;
-const CHART_LIMIT = 22;
+const CHART_LIMIT = 34;
 
 function positiveModulo(value: number, divisor: number) {
   return ((value % divisor) + divisor) % divisor;
@@ -91,7 +91,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
       ? "pulse"
       : "sine";
 
-  const [peak, setPeak] = useState(5);
+  const [peak, setPeak] = useState(inputKind === "square" ? 12 : 5);
   const [frequency, setFrequency] = useState(1);
   const [resistanceKOhms, setResistanceKOhms] = useState(500);
   const [capacitanceMicrofarads, setCapacitanceMicrofarads] = useState(100);
@@ -228,9 +228,9 @@ export default function DiodeClamperSimulation({ title }: Props) {
             <line x1="54" y1="110" x2="654" y2="110" stroke="#64748b"/>
             <path d={path("input")} fill="none" stroke="#2563eb" strokeWidth="2.8" strokeLinejoin="round"/>
             <path d={path("output")} fill="none" stroke="#e11d48" strokeWidth="2.8" strokeLinejoin="round"/>
-            <text x="4" y="32" fontSize="11" fill="#64748b">+22 V</text>
+            <text x="4" y="32" fontSize="11" fill="#64748b">+34 V</text>
             <text x="20" y="114" fontSize="11" fill="#64748b">0</text>
-            <text x="4" y="194" fontSize="11" fill="#64748b">−22 V</text>
+            <text x="4" y="194" fontSize="11" fill="#64748b">−34 V</text>
             <text x="580" y="218" fontSize="11" fill="#64748b">Time → (2 s)</text>
           </svg>
 
@@ -244,7 +244,7 @@ export default function DiodeClamperSimulation({ title }: Props) {
             <label className="text-sm text-slate-700">Clamper polarity<select className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-2 py-2" value={negative ? "negative" : "positive"} onChange={(event) => setNegative(event.target.value === "negative")}><option value="positive">Positive clamper</option><option value="negative">Negative clamper</option></select></label>
             <label className="flex items-center gap-2 self-end rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700"><input type="checkbox" checked={inputInverted} readOnly/> Negative input (from slide title)</label>
             <label className="text-sm text-slate-700">Input peak: <strong>{peak.toFixed(1)} V</strong>
-              <input className="mt-2 w-full accent-blue-600" type="range" min="1" max="10" step="0.5" value={peak} onChange={(event) => setPeak(Number(event.target.value))}/>
+              <input className="mt-2 w-full accent-blue-600" type="range" min="1" max="15" step="0.5" value={peak} onChange={(event) => setPeak(Number(event.target.value))}/>
             </label>
             <label className="text-sm text-slate-700">Frequency: <strong>{frequency.toFixed(1)} Hz</strong>
               <input className="mt-2 w-full accent-blue-600" type="range" min="0.5" max="5" step="0.5" value={frequency} onChange={(event) => setFrequency(Number(event.target.value))}/>
