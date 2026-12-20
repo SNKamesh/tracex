@@ -3,6 +3,7 @@ import type { ChangeEvent, CSSProperties, DragEvent } from "react";
 import AppShell from "@/components/AppShell";
 import EngineeringSimulation from "@/components/classroom/EngineeringSimulation";
 import RLCResonanceSimulation from "@/components/classroom/RLCResonanceSimulation";
+import VisualSceneRenderer from "@/visual-engine/renderers/VisualSceneRenderer";
 import {
   ArrowLeft, ArrowRight, BookOpen, BrainCircuit, CheckCircle2, CircleHelp,
   FileText, GraduationCap, Loader2, Maximize2, Minimize2, Mic, Monitor,
@@ -124,6 +125,7 @@ function StepBoard({ step, styleId, onSimulationCommit }: { step: LessonStep; st
         <div className="mb-4 text-center text-xs font-bold uppercase tracking-widest text-slate-500">Concept diagram</div>
         <Diagram nodes={step.diagramNodes}/>
       </div>}
+      {step.visualScene && <VisualSceneRenderer scene={step.visualScene}/>}
       {step.example && <div className="my-7 rounded-xl border-l-4 border-amber-400 bg-amber-50 p-5">
         <div className="mb-2 text-xs font-bold uppercase tracking-widest text-amber-800">Example</div>
         <p className="whitespace-pre-wrap leading-7 text-slate-800">{step.example}</p>
@@ -481,6 +483,7 @@ export default function ClassroomPage() {
           example: step.example,
           checkQuestion: step.checkQuestion,
           simulation: step.simulation,
+          visualScene: step.visualScene,
         };
         const insertAt = Math.min(stepIndex + 1, plan.steps.length);
         setPlan((existing) => {
