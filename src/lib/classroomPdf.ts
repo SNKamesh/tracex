@@ -144,6 +144,21 @@ export async function createLessonPdf(plan: LessonPlan, material: ExtractedMater
   page.drawLine({ start: { x: margin, y }, end: { x: pageSize[0] - margin, y }, thickness: 1, color: rgb(0.82, 0.86, 0.92) });
   y -= 24;
 
+  plan.steps.forEach((step, index) => {
+    drawHeading("STEP " + (index + 1) + " - " + step.title, 14);
+    for (const detail of stepDetails(step)) {
+      const isTeachingPoint = detail.startsWith("Teaching point:");
+      const isSpecial = /^(Equation:|Example:|Check understanding:|Plot:|Visual:|Interactive model:)/.test(detail);
+      drawParagraph((isTeachingPoint ? "- " : "") + detail, {
+        size: 9.5,
+        font: isSpecial ? bold : regular,
+        indent: isTeachingPoint ? 10 : 0,
+        gap: 3,
+      });
+    }
+    y -= 8;
+  });
+
   const embeddedSourcePages = new Set<number>();
   for (const step of plan.steps) {
     for (const pageNumber of step.sourcePages || []) {
@@ -176,21 +191,6 @@ export async function createLessonPdf(plan: LessonPlan, material: ExtractedMater
       }
     }
   }
-
-  plan.steps.forEach((step, index) => {
-    drawHeading("STEP " + (index + 1) + " - " + step.title, 14);
-    for (const detail of stepDetails(step)) {
-      const isTeachingPoint = detail.startsWith("Teaching point:");
-      const isSpecial = /^(Equation:|Example:|Check understanding:|Plot:|Visual:|Interactive model:)/.test(detail);
-      drawParagraph((isTeachingPoint ? "- " : "") + detail, {
-        size: 9.5,
-        font: isSpecial ? bold : regular,
-        indent: isTeachingPoint ? 10 : 0,
-        gap: 3,
-      });
-    }
-    y -= 8;
-  });
 
   const pages = pdf.getPages();
   pages.forEach((currentPage, index) => {
