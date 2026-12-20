@@ -30,4 +30,42 @@ export type PlotScene = {
   yDomain?: [number, number];
 };
 
-export type VisualSceneSpec = FlowScene | PlotScene;
+export type CircuitComponentKind =
+  | "ac-source"
+  | "dc-source"
+  | "resistor"
+  | "capacitor"
+  | "inductor"
+  | "diode"
+  | "zener-diode"
+  | "ground"
+  | "switch";
+
+export type CircuitComponent = {
+  id: string;
+  kind: CircuitComponentKind;
+  x: number;
+  y: number;
+  rotation?: 0 | 90 | 180 | 270;
+  label?: string;
+  state?: "on" | "off";
+};
+
+export type CircuitWire = {
+  id: string;
+  points: ScenePoint[];
+  current?: boolean;
+};
+
+export type CircuitScene = {
+  version: 1;
+  kind: "circuit";
+  title: string;
+  description?: string;
+  width: number;
+  height: number;
+  components: CircuitComponent[];
+  wires: CircuitWire[];
+};
+
+export type VisualSceneSpec = FlowScene | PlotScene | CircuitScene;
