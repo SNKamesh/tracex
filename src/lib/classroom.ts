@@ -235,7 +235,7 @@ function parsePlan(raw: string, material: ExtractedMaterial): LessonPlan | null 
       example: typeof step.example === "string" ? step.example.slice(0, 1200) : undefined,
       checkQuestion: typeof step.checkQuestion === "string" ? step.checkQuestion.slice(0, 500) : undefined,
       simulation: normaliseSimulation(step.simulation),
-      visualScene: validateScene(step.visualScene).ok ? validateScene(step.visualScene).scene : undefined
+      visualScene: (() => { const result = validateScene(step.visualScene); return result.ok ? result.scene : undefined; })()
     })).filter((step: LessonStep) => step.explanation.trim().length > 0);
     if (!steps.length) return null;
     return { title: String(parsed.title || material.name).slice(0, 120), subject: String(parsed.subject || "From your uploaded material").slice(0, 100), steps, source: "ollama" };
@@ -425,6 +425,7 @@ function normaliseAgentStep(value: unknown): Partial<LessonStep> | undefined {
     example: typeof item.example === "string" ? item.example.slice(0, 1600) : undefined,
     checkQuestion: typeof item.checkQuestion === "string" ? item.checkQuestion.slice(0, 500) : undefined,
     simulation: normaliseSimulation(item.simulation),
+    visualScene: (() => { const result = validateScene(item.visualScene); return result.ok ? result.scene : undefined; })(),
   };
 }
 
@@ -468,7 +469,7 @@ export async function runClassroomAgent(
     "- A request to alter parameters or settings of a simulation already on the current slide is intent=modify_simulation. Return the updated complete simulation parameters.",
     "- Do not interpret a simple conceptual question as a slide edit. Do not delete or overwrite content unless explicitly requested.",
     "Return JSON only with this shape: {intent, reply, targetSlideTitle?, placement?, step?, simulation?}.",
-    "For step use {title, explanation, boardPoints, equation?, diagramNodes?, example?, checkQuestion?}. For simulation use {kind, title, resistanceOhms, capacitanceMicrofarads, inputVoltage, frequencyHz, inductanceMilliHenries}.",
+    "For step use {title, explanation, boardPoints, equation?, diagramNodes?, visualScene?, example?, checkQuestion?}. visualScene must be a safe JSON object: flow={version:1,kind:"flow",title,nodes:[{id,label}],edges:[{from,to,label?}]}; plot={version:1,kind:"plot",title,xLabel,yLabel,series:[{id,label,points:[{x:number,y:number}]}]}. Only create scenes supported by the source; use numeric source values for plots and never invent data. Never emit executable code, HTML or SVG. For simulation use {kind, title, resistanceOhms, capacitanceMicrofarads, inputVoltage, frequencyHz, inductanceMilliHenries}.",
     "A short, useful reply is required. For answer/clarify, put the full answer or clarification in reply. If uncertain about target slide or simulation topic, clarify first.",
     "LESSON: " + plan.title + " / " + plan.subject,
     "SLIDE OUTLINE:\n" + outline,
