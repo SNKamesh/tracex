@@ -55,14 +55,22 @@ function describeScene(step: LessonStep): string[] {
       ...(edgeLabels.length ? ["Connections: " + edgeLabels.join("; ")] : []),
     ];
   }
+  if (scene.kind === "plot") {
+    return [
+      "Plot: " + scene.title,
+      "Axes: " + scene.xLabel + " vs " + scene.yLabel,
+      ...scene.series.map((series) => {
+        const points = series.points.slice(0, 12).map((point) => "(" + point.x + ", " + point.y + ")");
+        return series.label + ": " + points.join(", ") + (series.points.length > 12 ? " ..." : "");
+      }),
+    ];
+  }
   return [
-    "Plot: " + scene.title,
-    "Axes: " + scene.xLabel + " vs " + scene.yLabel,
-    ...scene.series.map((series) => {
-      const points = series.points.slice(0, 12).map((point) => "(" + point.x + ", " + point.y + ")");
-      return series.label + ": " + points.join(", ") + (series.points.length > 12 ? " ..." : "");
-    }),
-  ];
+    "Circuit schematic: " + scene.title,
+    "Canvas: " + scene.width + " x " + scene.height,
+    "Components: " + scene.components.map((component) => component.kind + (component.label ? " (" + component.label + ")" : "") + (component.state ? " [" + component.state.toUpperCase() + "]" : "")).join("; "),
+    "Wire paths: " + scene.wires.length,
+  ];;
 }
 
 function stepDetails(step: LessonStep): string[] {
