@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Props = { title: string };
 type InputKind = "sine" | "square" | "pulse";
@@ -38,7 +38,8 @@ function solveClamper(
   capacitanceFarads: number,
   phase: number,
   inputKind: InputKind,
-  negative: boolean
+  negative: boolean,
+  inputInverted: boolean
 ): Sample[] {
   const dt = 1 / (frequency * SAMPLES_PER_CYCLE);
   const tau = resistanceOhms * capacitanceFarads;
@@ -50,9 +51,9 @@ function solveClamper(
     const cyclePhase = positiveModulo(frequency * seconds + phase, 1);
     let unit = 0;
     if (inputKind === "square") unit = cyclePhase < 0.5 ? 1 : -1;
-    else if (inputKind === "pulse") unit = cyclePhase < 0.25 ? 1 : -1;
+    else if (inputKind === "pulse") unit = cyclePhase < 0.25 ? 1 : 0;
     else unit = Math.sin(2 * Math.PI * cyclePhase);
-    return peak * unit;
+    return peak * unit * (inputInverted ? -1 : 1);
   };
 
   let output = 0;
@@ -82,7 +83,8 @@ function solveClamper(
 }
 
 export default function DiodeClamperSimulation({ title }: Props) {
-  const negative = /negative/i.test(title);
+  const [negative, setNegative] = useState(/negative\\s+(?:diode\\s+)?clamper/i.test(title));
+  const inputInverted = /negative\\s+input/i.test(title);
   const inputKind: InputKind = /square/i.test(title)
     ? "square"
     : /pulse/i.test(title)
@@ -94,6 +96,14 @@ export default function DiodeClamperSimulation({ title }: Props) {
   const [resistanceKOhms, setResistanceKOhms] = useState(500);
   const [capacitanceMicrofarads, setCapacitanceMicrofarads] = useState(100);
   const [phase, setPhase] = useState(inputKind === "pulse" ? 0.25 : 0.75);
+  const [cursor, setCursor] = useState(0.25);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => setCursor((value) => value >= 0.995 ? 0 : Math.min(1, value + 0.012)), 45);
+    return () => window.clearInterval(timer);
+  }, [playing]);
 
   const resistanceOhms = resistanceKOhms * 1000;
   const capacitanceFarads = capacitanceMicrofarads * 1e-6;
@@ -108,12 +118,16 @@ export default function DiodeClamperSimulation({ title }: Props) {
       capacitanceFarads,
       phase,
       inputKind,
-      negative
+      negative,
+      inputInverted
     ),
-    [peak, frequency, resistanceOhms, capacitanceFarads, phase, inputKind, negative]
+    [peak, frequency, resistanceOhms, capacitanceFarads, phase, inputKind, negative, inputInverted]
   );
 
-  const selectedState = samples[0]?.diodeOn ?? false;
+  const selectedIndex = Math.min(samples.length - 1, Math.max(0, Math.round(cursor * (samples.length - 1))));
+  const selectedSample = samples[selectedIndex] || { x: 0, input: 0, output: 0, diodeOn: false };
+  const selectedState = selectedSample.diodeOn;
+  const capacitorVoltageAtCursor = selectedSample.input - selectedSample.output;
   const path = (field: "input" | "output") => samples.map((sample, index) => {
     const x = 54 + sample.x * 600;
     const y = 110 - (sample[field] / CHART_LIMIT) * 82;
@@ -126,6 +140,9 @@ export default function DiodeClamperSimulation({ title }: Props) {
       ? "25% duty-cycle pulse train"
       : "Sinusoidal input";
   const dcShift = negative ? -peak : peak;
+  const markerX = 54 + selectedSample.x * 600;
+  const markerInputY = 110 - (selectedSample.input / CHART_LIMIT) * 82;
+  const markerOutputY = 110 - (selectedSample.output / CHART_LIMIT) * 82;
   const expectedRange = negative
     ? "−2Vm to 0 V"
     : "0 to +2Vm";
@@ -187,8 +204,9 @@ export default function DiodeClamperSimulation({ title }: Props) {
             <div className="font-semibold text-slate-900">Diode operating state at selected phase</div>
             <div className="mt-1 flex items-center gap-2">
               <span className={"inline-block h-2.5 w-2.5 rounded-full " + (selectedState ? "bg-emerald-500" : "bg-rose-500")}/>
-              {selectedState ? "ON · ideal short circuit (Vo = 0 V)" : "OFF · ideal open circuit (no diode current)"}
+              {selectedState ? "ON · ideal short-circuit equivalent" : "OFF · ideal open-circuit equivalent"}
             </div>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-xs"><div>Vin = <strong>{selectedSample.input.toFixed(2)} V</strong></div><div>Vo = <strong>{selectedSample.output.toFixed(2)} V</strong></div><div>Vc = <strong>{capacitorVoltageAtCursor.toFixed(2)} V</strong></div><div>Time = <strong>{(cursor * DISPLAY_SECONDS).toFixed(2)} s</strong></div></div>
             <p className="mt-2 text-xs text-slate-500">
               The diode state is calculated by the same piecewise model used for the plotted output, not chosen from the slide title.
             </p>
@@ -216,7 +234,15 @@ export default function DiodeClamperSimulation({ title }: Props) {
             <text x="580" y="218" fontSize="11" fill="#64748b">Time → (2 s)</text>
           </svg>
 
+          <div className="mt-3 flex items-center gap-3">
+            <button type="button" onClick={() => setPlaying((value) => !value)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">{playing ? "Pause animation" : "Play animation"}</button>
+            <button type="button" onClick={() => { setPlaying(false); setCursor(0); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">Reset</button>
+            <span className="text-xs text-slate-500">2-second timeline</span>
+          </div>
+          <label className="mt-3 block text-sm text-slate-700">Selected time <strong>{(cursor * DISPLAY_SECONDS).toFixed(2)} s</strong><input className="mt-2 w-full accent-blue-600" type="range" min="0" max="1" step="0.002" value={cursor} onChange={(event) => { setPlaying(false); setCursor(Number(event.target.value)); }}/></label>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm text-slate-700">Clamper polarity<select className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-2 py-2" value={negative ? "negative" : "positive"} onChange={(event) => setNegative(event.target.value === "negative")}><option value="positive">Positive clamper</option><option value="negative">Negative clamper</option></select></label>
+            <label className="flex items-center gap-2 self-end rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700"><input type="checkbox" checked={inputInverted} readOnly/> Negative input (from slide title)</label>
             <label className="text-sm text-slate-700">Input peak: <strong>{peak.toFixed(1)} V</strong>
               <input className="mt-2 w-full accent-blue-600" type="range" min="1" max="10" step="0.5" value={peak} onChange={(event) => setPeak(Number(event.target.value))}/>
             </label>
