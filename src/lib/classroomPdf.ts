@@ -144,6 +144,39 @@ export async function createLessonPdf(plan: LessonPlan, material: ExtractedMater
   page.drawLine({ start: { x: margin, y }, end: { x: pageSize[0] - margin, y }, thickness: 1, color: rgb(0.82, 0.86, 0.92) });
   y -= 24;
 
+  const embeddedSourcePages = new Set<number>();
+  for (const step of plan.steps) {
+    for (const pageNumber of step.sourcePages || []) {
+      if (embeddedSourcePages.has(pageNumber)) continue;
+      const preview = material?.pageImages?.find((item) => item.page === pageNumber);
+      if (!preview) continue;
+      const encoded = preview.dataUrl.split(",")[1];
+      if (!encoded) continue;
+      try {
+        const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+        const image = await pdf.embedJpg(bytes);
+        const imagePage = pdf.addPage(pageSize);
+        const maxWidth = pageSize[0] - margin * 2;
+        const maxHeight = pageSize[1] - margin * 2 - 34;
+        const scale = Math.min(maxWidth / image.width, maxHeight / image.height);
+        const width = image.width * scale;
+        const height = image.height * scale;
+        imagePage.drawText("ORIGINAL SOURCE PAGE " + pageNumber, {
+          x: margin, y: pageSize[1] - margin, size: 11, font: bold, color: rgb(0.10, 0.22, 0.48),
+        });
+        imagePage.drawImage(image, {
+          x: (pageSize[0] - width) / 2,
+          y: margin + 8,
+          width,
+          height,
+        });
+        embeddedSourcePages.add(pageNumber);
+      } catch {
+        // Preserve the written lesson if a browser cannot decode one page preview.
+      }
+    }
+  }
+
   plan.steps.forEach((step, index) => {
     drawHeading("STEP " + (index + 1) + " - " + step.title, 14);
     for (const detail of stepDetails(step)) {
