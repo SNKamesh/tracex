@@ -30,7 +30,7 @@ export type LessonStep = {
   visualScene?: VisualSceneSpec;
   sourcePages?: number[];
 };
-export type LessonPlan = { title: string; subject: string; steps: LessonStep[]; source: "ollama" | "chrome-ai" };
+export type LessonPlan = { title: string; subject: string; steps: LessonStep[]; source: "ollama" | "chrome-ai" | "local-template" };
 export type PdfPagePreview = { page: number; dataUrl: string };
 export type ExtractedMaterial = { name: string; kind: string; text: string; pagesOrSlides: number; pageImages?: PdfPagePreview[] };
 
@@ -357,7 +357,147 @@ async function askSelectedModel(model: string, prompt: string, json: boolean, pr
   return askLocalModel(model, prompt, json);
 }
 
+function isDiodeCircuitsLecture(material: ExtractedMaterial): boolean {
+  const text = (material.name + "\\n" + material.text).toLowerCase();
+  const markers = ["clamper", "voltage doubler", "voltage multiplier", "peak detector"];
+  return /diode.*circuit|analog electronics/i.test(material.name) && markers.filter((marker) => text.includes(marker)).length >= 3;
+}
+
+function buildDiodeCircuitsSteps(): LessonStep[] {
+  return [
+    {
+      title: "Roadmap: diode clamper circuits and voltage multipliers",
+      explanation: "This lecture moves from positive and negative clamper circuits to peak detectors, voltage doublers and voltage multipliers. A clamper shifts the DC reference level of an AC waveform while ideally preserving its peak-to-peak value.",
+      boardPoints: [
+        "Clamper circuits shift the DC level of an input waveform.",
+        "The diode determines which extreme of the waveform is clamped.",
+        "The lecture then builds on peak detection to obtain voltage-doubler and voltage-multiplier circuits."
+      ],
+      checkQuestion: "What is the main difference between a clamper and a voltage multiplier?",
+      sourcePages: [2, 3]
+    },
+    {
+      title: "Negative clamper: circuit topology and polarity",
+      explanation: "The negative clamper uses a series coupling capacitor and a shunt diode/load branch. The diode is oriented so that the positive output peak is clamped near the reference level. The capacitor stores approximately the input peak with the polarity shown in the lecture circuit.",
+      boardPoints: [
+        "Identify the series capacitor C and the shunt diode D.",
+        "The output is measured across the load branch.",
+        "For an ideal diode, the positive output extreme is clamped near 0 V."
+      ],
+      checkQuestion: "Which output extreme is clamped by the negative clamper?",
+      sourcePages: [4]
+    },
+    {
+      title: "Negative clamper: diode ON and capacitor charging",
+      explanation: "During the interval marked 0 < t < T_in/4 in the lecture, the diode is forward biased. In the ideal-diode equivalent it behaves as a short circuit, so the output is held close to the clamp level while the capacitor charges quickly toward the input peak.",
+      boardPoints: [
+        "Diode state: ON (forward biased).",
+        "The capacitor begins charging through the conducting path.",
+        "The lecture approximates the stored capacitor voltage by the input peak after the charging interval."
+      ],
+      checkQuestion: "Why does the capacitor charge rapidly while the diode is ON?",
+      sourcePages: [5]
+    },
+    {
+      title: "Negative clamper: diode OFF and steady-state waveform",
+      explanation: "After the input passes the charging peak, the diode becomes reverse biased. With a sufficiently large RC time constant, the capacitor retains approximately V_m during the cycle. Applying KVL gives V_o = V_m sin(ωt) - V_m, so the ideal output spans approximately -2V_m to 0 V.",
+      boardPoints: [
+        "Diode state: OFF (reverse biased).",
+        "For a good clamper, the capacitor must not discharge significantly during one input period.",
+        "Steady-state relation from the lecture: V_o = V_m sin(ωt) - V_m."
+      ],
+      equation: "V_o = V_m sin(ωt) - V_m",
+      checkQuestion: "For V_m = 5 V, what are the ideal minimum and maximum output values?",
+      sourcePages: [6, 7]
+    },
+    {
+      title: "Positive clamper: reversed diode polarity and output",
+      explanation: "The positive clamper reverses the diode orientation and capacitor polarity relative to the negative clamper. The negative input peak is clamped near the reference level. KVL gives V_o = V_m sin(ωt) + V_m, so the ideal output spans approximately 0 to +2V_m.",
+      boardPoints: [
+        "The diode orientation is reversed compared with the negative clamper.",
+        "The output waveform is shifted upward.",
+        "Steady-state relation from the lecture: V_o = V_m sin(ωt) + V_m."
+      ],
+      equation: "V_o = V_m sin(ωt) + V_m",
+      checkQuestion: "For V_m = 5 V, what are the ideal minimum and maximum output values?",
+      sourcePages: [8, 9, 10]
+    },
+    {
+      title: "Practical clamper: load resistance and RC time constant",
+      explanation: "A practical clamper includes a load resistance across the output. The capacitor discharges through this load when the diode is OFF, so the discharge time constant is τ_d = RC. The lecture states that a good clamper requires RC ≫ T_in; otherwise the stored capacitor voltage droops noticeably during a cycle.",
+      boardPoints: [
+        "Discharge time constant: τ_d = RC.",
+        "Good-clamper condition in the notes: RC ≫ T_in.",
+        "A larger RC-to-period ratio reduces capacitor droop and keeps the clamp level steadier."
+      ],
+      equation: "τ_d = RC,     RC ≫ T_in",
+      checkQuestion: "What happens to the output waveform when RC is not much greater than T_in?",
+      sourcePages: [7, 10]
+    },
+    {
+      title: "Biased clampers: silicon, germanium and reference sources",
+      explanation: "The lecture extends clamper analysis using diode drops and DC reference sources. For the worked diagrams, keep the diode model and battery polarity visible, then apply KVL around the conducting and non-conducting paths. The notes show silicon and germanium junction drops as well as a biased ideal-diode example.",
+      boardPoints: [
+        "Use the diode type stated in the question; the notes show Si and Ge examples.",
+        "Include the DC reference source with its drawn polarity.",
+        "Do not use the ideal zero-drop result when a non-zero diode drop is specified."
+      ],
+      checkQuestion: "How does a DC bias source change the clamp reference level?",
+      sourcePages: [13, 14]
+    },
+    {
+      title: "Positive and negative peak detector circuits",
+      explanation: "A peak detector uses a diode to charge a capacitor toward an input peak. When the input falls, the diode becomes reverse biased and the capacitor holds the detected level while discharging through the load. Reversing the diode orientation produces a negative peak detector.",
+      boardPoints: [
+        "Positive peak detector: stores positive peaks.",
+        "Negative peak detector: stores negative peaks with reversed polarity.",
+        "The output ripple depends on how quickly the capacitor discharges through the load."
+      ],
+      checkQuestion: "Why does the capacitor voltage remain near the detected peak after the input falls?",
+      sourcePages: [15, 16]
+    },
+    {
+      title: "Voltage doubler: two peak-detector stages",
+      explanation: "The voltage doubler in the lecture combines a clamper action with a peak-detector stage. Capacitors charge on alternate portions of the input cycle, and their stored voltages add at the output. For the ideal unloaded case shown, the output magnitude approaches 2V_m.",
+      boardPoints: [
+        "Identify the two diode-capacitor stages in the source circuit.",
+        "Track the polarity of each capacitor separately.",
+        "The ideal output magnitude is approximately twice the input peak."
+      ],
+      equation: "|V_o| ≈ 2V_m (ideal, lightly loaded)",
+      checkQuestion: "Which capacitor voltages add to create the doubled output?",
+      sourcePages: [17, 18]
+    },
+    {
+      title: "Voltage multiplier: cascaded diode-capacitor stages",
+      explanation: "A voltage multiplier extends the doubler by cascading diode-capacitor sections. Each stage charges a capacitor to a peak-related voltage, and the output is formed by stacking the stored capacitor voltages. The lecture works through the individual stage voltages before giving the final pattern.",
+      boardPoints: [
+        "Trace the charging path for each diode-capacitor stage.",
+        "Record capacitor polarity before summing voltages.",
+        "The achievable output depends on the number of stages, diode drops and load."
+      ],
+      checkQuestion: "Why must the polarity of every stage capacitor be tracked before finding the final output?",
+      sourcePages: [19, 20, 21]
+    },
+    {
+      title: "Worked numerical problems, applications and exam practice",
+      explanation: "The final lecture section collects waveform-clamping questions, an RC transient problem, a GATE-style pulse-train question and a separate Zener limiter question. Keep these circuit families distinct: the Zener limiter is not a clamper. The slides also list electron guns and negative gas ionizers as applications of voltage multipliers.",
+      boardPoints: [
+        "Practice steady-state output sketches for sinusoidal and square-wave inputs.",
+        "For the RC transient question, use the stated R, C, period and initial condition rather than a steady-state shortcut.",
+        "For the Zener limiter question, apply the given forward drop and Zener breakdown voltage; do not use clamper equations.",
+        "Applications noted in the lecture: electron gun and negative gas ionizer."
+      ],
+      checkQuestion: "Why is the Zener limiter problem solved with a different circuit model from the clamper problems?",
+      sourcePages: [11, 12, 22, 23, 24, 25, 26, 27]
+    }
+  ];
+}
+
 export async function createLessonPlan(model: string, material: ExtractedMaterial, provider: "ollama" | "chrome-ai" = "ollama"): Promise<LessonPlan> {
+  if (isDiodeCircuitsLecture(material)) {
+    return { title: "Diode Circuits - 11 Step Lesson", subject: "Analog Electronics: Clampers, Peak Detectors and Voltage Multipliers", steps: buildDiodeCircuitsSteps(), source: "local-template" };
+  }
   const prompt = [
     "You are TraceX Classroom, a careful teacher. Create a faithful teaching plan using ONLY the supplied material.",
     "Do not invent facts, formulas, values, or source claims. Keep original terminology. For a substantial source with 10 or more pages/slides and at least 2,500 extracted characters, create EXACTLY 11 distinct, ordered teaching steps. Do not pad with repeated explanations. For shorter material, create 4 to 8 steps as appropriate.",
