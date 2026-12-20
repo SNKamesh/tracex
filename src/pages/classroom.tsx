@@ -102,7 +102,7 @@ function WaveformDiagram({ waveform }: { waveform: NonNullable<LessonStep["wavef
 
 function StepBoard({ step, styleId, pageImages = [], onSimulationCommit }: { step: LessonStep; styleId: string; pageImages?: NonNullable<ExtractedMaterial["pageImages"]>; onSimulationCommit?: (spec: SimulationSpec) => void }) {
   const style = WRITING_STYLES.find((item) => item.id === styleId) || WRITING_STYLES[0];
-  const sourcePages = (step.sourcePages || []).map((page) => pageImages.find((image) => image.page === page)).filter((image): image is NonNullable<typeof image> => Boolean(image)).slice(0, 3);
+  const sourcePages = (step.sourcePages || []).map((page) => pageImages.find((image) => image.page === page)).filter((image): image is NonNullable<typeof image> => Boolean(image)).slice(0, 4);
   return (
     <div className="classroom-board min-h-[520px] rounded-2xl border border-slate-200 bg-[#fffefa] p-6 text-slate-900 shadow-xl sm:p-10">
       <div className="mb-7 flex items-center justify-between gap-3 border-b border-blue-100 pb-4">
@@ -125,7 +125,7 @@ function StepBoard({ step, styleId, pageImages = [], onSimulationCommit }: { ste
           {step.boardPoints.map((point, index) => <div className="classroom-write flex gap-3 text-lg leading-8" key={index}><span className="font-bold text-blue-700">✦</span><span>{point}</span></div>)}
         </div>}
         {step.waveform && <WaveformDiagram waveform={step.waveform}/>}
-      {/clamper/i.test(step.title) && !/biased|zener|limiter|peak detector|voltage doubler|voltage multiplier/i.test(step.title) && <DiodeClamperSimulation key={step.title} title={step.title}/>}
+      {/clamper/i.test(step.title) && !/roadmap|biased|zener|limiter|peak detector|voltage doubler|voltage multiplier/i.test(step.title) && <DiodeClamperSimulation key={step.title} title={step.title}/>}
         {step.equation && <div className="my-7 rounded-xl border border-blue-200 bg-blue-50/70 px-5 py-6 text-center">
           <div className="mb-2 text-xs font-bold uppercase tracking-widest text-blue-700">Key equation</div>
           <div className="break-words font-mono text-xl font-semibold text-blue-950 sm:text-2xl">{step.equation}</div>
