@@ -423,27 +423,27 @@ function buildDiodeCircuitsSteps(): LessonStep[] {
       sourcePages: [8, 9, 10]
     },
     {
-      title: "Practical clamper: load resistance and RC time constant",
-      explanation: "A practical clamper includes a load resistance across the output. The capacitor discharges through this load when the diode is OFF, so the discharge time constant is τ_d = RC. The lecture states that a good clamper requires RC ≫ T_in; otherwise the stored capacitor voltage droops noticeably during a cycle.",
+      title: "Practical and biased clampers: RC and reference levels",
+      explanation: "A practical clamper includes a load resistance across the output. The capacitor discharges through this load when the diode is OFF, so the discharge time constant is τ_d = RC. The lecture states that a good clamper requires RC ≫ T_in. The later biased-clamper examples add a DC reference source and use the specified silicon or germanium diode drop when applying KVL.",
       boardPoints: [
-        "Discharge time constant: τ_d = RC.",
-        "Good-clamper condition in the notes: RC ≫ T_in.",
-        "A larger RC-to-period ratio reduces capacitor droop and keeps the clamp level steadier."
+        "Discharge time constant: τ_d = RC; a good clamper requires RC ≫ T_in.",
+        "The source notes show silicon and germanium diode examples; use the drop specified by the question.",
+        "For a biased clamper, include the DC reference source and its polarity in the KVL loop."
       ],
       equation: "τ_d = RC,     RC ≫ T_in",
-      checkQuestion: "What happens to the output waveform when RC is not much greater than T_in?",
-      sourcePages: [7, 10]
+      checkQuestion: "How do a finite diode drop and a DC reference source change the clamp level?",
+      sourcePages: [7, 10, 13, 14]
     },
     {
-      title: "Biased clampers: silicon, germanium and reference sources",
-      explanation: "The lecture extends clamper analysis using diode drops and DC reference sources. For the worked diagrams, keep the diode model and battery polarity visible, then apply KVL around the conducting and non-conducting paths. The notes show silicon and germanium junction drops as well as a biased ideal-diode example.",
+      title: "Clamper with a square-wave input: level shifting",
+      explanation: "The lecture applies clamper analysis to a square-wave input as well as a sinusoid. For the illustrated 12 V peak square wave, an ideal positive clamper shifts the waveform so its lower level is near 0 V and its upper level is near +24 V. The capacitor stores the level shift between transitions when RC is sufficiently large.",
       boardPoints: [
-        "Use the diode type stated in the question; the notes show Si and Ge examples.",
-        "Include the DC reference source with its drawn polarity.",
-        "Do not use the ideal zero-drop result when a non-zero diode drop is specified."
+        "Select the square-wave input in the simulation and set the peak to 12 V.",
+        "For the positive-clamper example, the ideal output levels are approximately 0 V and +24 V.",
+        "The waveform shape is preserved while its DC reference level changes."
       ],
-      checkQuestion: "How does a DC bias source change the clamp reference level?",
-      sourcePages: [13, 14]
+      checkQuestion: "Why does the ideal positive clamper move a ±12 V square wave to approximately 0 V and +24 V?",
+      sourcePages: [11, 12]
     },
     {
       title: "Positive and negative peak detector circuits",
