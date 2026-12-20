@@ -360,7 +360,7 @@ async function askSelectedModel(model: string, prompt: string, json: boolean, pr
 function isDiodeCircuitsLecture(material: ExtractedMaterial): boolean {
   const text = (material.name + "\\n" + material.text).toLowerCase();
   const markers = ["clamper", "voltage doubler", "voltage multiplier", "peak detector"];
-  return /diode.*circuit|analog electronics/i.test(material.name) && markers.filter((marker) => text.includes(marker)).length >= 3;
+  return /diode.*circuit/i.test(material.name) && material.pagesOrSlides >= 20 && markers.filter((marker) => text.includes(marker)).length >= 1;
 }
 
 function buildDiodeCircuitsSteps(): LessonStep[] {
