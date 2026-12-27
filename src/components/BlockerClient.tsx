@@ -268,7 +268,13 @@ export default function BlockerClient() {
                   </Button>
                 ))}
                 {remainingSeconds > 0 && !beastMode && (
-                  <Button variant="ghost" onClick={() => void savePatch({ timerUntil: 0 }, "Timer cancelled.")}>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setTimerUntil(0);
+                      void savePatch({ timerUntil: 0 }, "Timer cancelled.");
+                    }}
+                  >
                     Stop ({formatClockTimer(remainingSeconds)})
                   </Button>
                 )}
@@ -283,7 +289,7 @@ export default function BlockerClient() {
             <div className="space-y-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
               <Toggle
                 checked={beastMode}
-                onChange={(next) => {
+                onChange={async (next) => {
                   if (next && !beastAllowed) {
                     setError("Beast Mode requires Pro or Supreme entitlement.");
                     return;
@@ -292,11 +298,31 @@ export default function BlockerClient() {
                     setError("Beast Mode cannot be turned off while a block timer is running.");
                     return;
                   }
-                  setBeastMode(next);
-                  void savePatch({ beastMode: next }, next ? "Beast Mode lock enabled." : "Beast Mode disabled.");
+                  if (!auth.currentUser) return;
+                  try {
+                    const token = await auth.currentUser.getIdToken();
+                    const res = await fetch("/api/blocker", {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({ beastMode: next }),
+                    });
+                    if (!res.ok) {
+                      const err = (await res.json().catch(() => ({}))) as { error?: string };
+                      setError(err.error || "Could not update Beast Mode lock.");
+                      return;
+                    }
+                    setBeastMode(next);
+                    setError("");
+                    setNotice(next ? "Beast Mode lock enabled." : "Beast Mode disabled.");
+                  } catch {
+                    setError("Could not reach blocker API to verify Beast Mode entitlement.");
+                  }
                 }}
                 label="Beast Mode lock"
-                description="Locks changes while a timer is active. Pro / Supreme entitlement required."
+                description="Locks changes while a timer is active. Server-verified Pro / Supreme entitlement required."
               />
               <Toggle
                 checked={tabSwitchDetection}

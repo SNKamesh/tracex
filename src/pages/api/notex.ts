@@ -1,8 +1,133 @@
+import dns from "node:dns/promises";
+import net from "node:net";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getApiBaseUrl } from "@/lib/tracex";
-import { isValidPublicWebUrl } from "@/lib/security";
+import { checkInMemoryRateLimit, isValidPublicWebUrl } from "@/lib/security";
 
 const MAX_TEXT = 40_000;
+const MAX_FETCH_BYTES = 512 * 1024;
+const MAX_REDIRECTS = 2;
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.toLowerCase().replace(/^\[|\]$/g, "");
+  // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
+  if (clean.startsWith("::ffff:")) {
+    return isPrivateOrReservedIp(clean.slice("::ffff:".length));
+  }
+  const version = net.isIP(clean);
+  if (version === 4) {
+    const parts = clean.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) || // Carrier-grade NAT
+      (a === 169 && b === 254) || // Link-local / cloud metadata
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0 && parts[2] === 2) ||
+      a >= 224 // Multicast / reserved
+    );
+  }
+  if (version === 6) {
+    return (
+      clean === "::" ||
+      clean === "::1" ||
+      clean.startsWith("fc") ||
+      clean.startsWith("fd") || // ULA
+      clean.startsWith("fe80:") ||
+      clean.startsWith("fe8") ||
+      clean.startsWith("fe9") ||
+      clean.startsWith("fea") ||
+      clean.startsWith("feb") || // Link-local
+      clean.startsWith("ff") // Multicast
+    );
+  }
+  return true;
+}
+
+async function assertSafePublicHost(urlString: string): Promise<URL> {
+  if (!isValidPublicWebUrl(urlString)) {
+    throw new Error("Only valid public http/https web URLs are allowed.");
+  }
+  const parsed = new URL(urlString);
+  if (net.isIP(parsed.hostname.replace(/^\[|\]$/g, ""))) {
+    if (isPrivateOrReservedIp(parsed.hostname)) {
+      throw new Error("Private or reserved IP addresses are blocked.");
+    }
+    return parsed;
+  }
+
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await dns.lookup(parsed.hostname, { all: true, verbatim: true });
+  } catch {
+    throw new Error("Could not resolve host for the provided URL.");
+  }
+  if (!addresses.length || addresses.some((entry) => isPrivateOrReservedIp(entry.address))) {
+    throw new Error("URL resolves to a private or reserved network address.");
+  }
+  return parsed;
+}
+
+async function fetchPublicTextSafely(initialUrl: string): Promise<string> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const safeUrl = await assertSafePublicHost(currentUrl);
+    const response = await fetch(safeUrl.toString(), {
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+      headers: { "User-Agent": "TraceX-NoteX/1.1" },
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location || hop === MAX_REDIRECTS) {
+        throw new Error("Too many or invalid redirects.");
+      }
+      currentUrl = new URL(location, safeUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Could not fetch URL (HTTP ${response.status}).`);
+    }
+
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (
+      contentType &&
+      !contentType.includes("text/") &&
+      !contentType.includes("application/xhtml") &&
+      !contentType.includes("application/json")
+    ) {
+      throw new Error("URL must return a web page or plain-text document.");
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) return "";
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_FETCH_BYTES) {
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+    }
+    const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+    return merged.toString("utf8");
+  }
+
+  throw new Error("Too many redirects.");
+}
 
 function splitSentences(text: string): string[] {
   return text
@@ -64,16 +189,11 @@ function localExtractiveProcess(
   }
 
   if (mode === "flashcards") {
-    const cards = keySentences.slice(0, 6).map((sentence, idx) => {
-      const kw = keywords[idx] || "this concept";
-      return {
-        q: `What does your source note state about "${kw}"?`,
-        a: sentence,
-      };
-    });
-    if (cards.length === 0) {
-      cards.push({ q: "Core note excerpt", a: text.slice(0, 240) });
-    }
+    const cards = keySentences.slice(0, 6).map((sentence, idx) => ({
+      q: `What does your source note state about "${keywords[idx] || "this concept"}"?`,
+      a: sentence,
+    }));
+    if (cards.length === 0) cards.push({ q: "Core note excerpt", a: text.slice(0, 240) });
     return {
       content: cards.map((c) => `Q: ${c.q}\nA: ${c.a}`).join("\n\n"),
       structured: cards,
@@ -84,15 +204,14 @@ function localExtractiveProcess(
     const questions = keySentences.slice(0, 4).map((sentence, idx) => {
       const correct = keywords[idx] || keywords[0] || "concept";
       const distractors = keywords.filter((k) => k !== correct).slice(0, 3);
-      while (distractors.length < 3) {
-        distractors.push(`option ${distractors.length + 1}`);
-      }
+      while (distractors.length < 3) distractors.push(`option ${distractors.length + 1}`);
       const options = [correct, ...distractors].sort();
       const blanked = sentence.replace(new RegExp(`\\b${correct}\\b`, "i"), "_____");
       return {
-        question: blanked === sentence
-          ? `Which key term best matches: "${sentence.slice(0, 120)}"?`
-          : `Fill in the blank: ${blanked}`,
+        question:
+          blanked === sentence
+            ? `Which key term best matches: "${sentence.slice(0, 120)}"?`
+            : `Fill in the blank: ${blanked}`,
         options,
         answer: correct,
       };
@@ -109,7 +228,9 @@ function localExtractiveProcess(
   }
 
   if (mode === "qa") {
-    const qa = keySentences.slice(0, 5).map((s, i) => `Q${i + 1}: Explain the point regarding "${keywords[i] || "the text"}".\nA: ${s}`);
+    const qa = keySentences.slice(0, 5).map(
+      (s, i) => `Q${i + 1}: Explain the point regarding "${keywords[i] || "the text"}".\nA: ${s}`
+    );
     return { content: qa.join("\n\n") || text.slice(0, 300) };
   }
 
@@ -130,20 +251,8 @@ function localExtractiveProcess(
     };
   }
 
-  if (mode === "notes") {
-    return {
-      content: [
-        "Structured Study Notes",
-        "",
-        ...keySentences.map((s, i) => `${i + 1}. ${s}`),
-      ].join("\n"),
-    };
-  }
-
   return {
-    content:
-      "This mode (AI paraphrasing, deep explanations, or translation) requires a live AI provider. " +
-      "Set GROQ_API_KEY on tracex-be and NEXT_PUBLIC_API_URL on the frontend to enable full AI generation.",
+    content: ["Structured Study Notes", "", ...keySentences.map((s, i) => `${i + 1}. ${s}`)].join("\n"),
   };
 }
 
@@ -151,6 +260,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed." });
+  }
+
+  const clientIp =
+    (typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : req.socket.remoteAddress) || "unknown";
+
+  const limit = checkInMemoryRateLimit(`notex:${clientIp}`, 30, 5 * 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSeconds));
+    return res.status(429).json({ error: "Too many NoteX requests. Please slow down." });
   }
 
   const {
@@ -168,41 +288,29 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   let sourceText = typeof text === "string" ? text.trim() : "";
 
   if (url && typeof url === "string" && url.trim()) {
-    if (!isValidPublicWebUrl(url.trim())) {
-      return res.status(400).json({
-        error: "Only valid public http/https web URLs are allowed.",
-      });
-    }
     try {
-      const fetched = await fetch(url.trim(), {
-        signal: AbortSignal.timeout(8000),
-        headers: { "User-Agent": "TraceX-NoteX/1.0" },
-      });
-      if (!fetched.ok) {
-        return res.status(502).json({ error: `Could not fetch URL (HTTP ${fetched.status}).` });
-      }
-      const html = await fetched.text();
-      sourceText = html
+      const rawHtml = await fetchPublicTextSafely(url.trim());
+      sourceText = rawHtml
         .replace(/<script[\s\S]*?<\/script>/gi, " ")
         .replace(/<style[\s\S]*?<\/style>/gi, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, MAX_TEXT);
-    } catch {
-      return res.status(502).json({ error: "Failed to retrieve content from the provided URL." });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to fetch URL.";
+      return res.status(400).json({ error: message });
     }
   }
 
   if (!sourceText) {
     return res.status(400).json({ error: "Provide study text or a valid web URL." });
   }
-
   if (sourceText.length > MAX_TEXT) {
     sourceText = sourceText.slice(0, MAX_TEXT);
   }
 
-  // Try authenticated Groq backend first when Authorization header is present.
+  let backendNote = "";
   const authorization = req.headers.authorization;
   if (authorization?.startsWith("Bearer ")) {
     try {
@@ -230,9 +338,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             content: data.data,
           });
         }
+      } else {
+        const errBody = (await backendRes.json().catch(() => ({}))) as { error?: string };
+        backendNote = errBody.error || `AI backend returned HTTP ${backendRes.status}.`;
       }
     } catch {
-      // Fall through to honest local extractive mode.
+      backendNote = "AI backend unreachable; fell back to local extractive mode.";
     }
   }
 
@@ -242,7 +353,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       success: false,
       engine: "unconfigured",
       error:
-        "This NoteX mode requires an AI provider. Configure GROQ_API_KEY in tracex-be (free tier available) and set NEXT_PUBLIC_API_URL.",
+        backendNote ||
+        "This NoteX mode requires an AI provider. Configure GROQ_API_KEY in tracex-be and set NEXT_PUBLIC_API_URL.",
     });
   }
 
@@ -250,6 +362,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   return res.status(200).json({
     success: true,
     engine: "local-extractive",
+    notice: backendNote || undefined,
     mode,
     ...localResult,
   });

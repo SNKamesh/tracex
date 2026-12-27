@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Ban,
+  CalendarCheck,
   Lock,
   Mic,
   MicOff,
@@ -18,7 +18,9 @@ import { arrayUnion, doc, onSnapshot, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import {
   APPROVED_WALLPAPERS,
+  canAccessTier,
   formatClockTimer,
+  SubscriptionTier,
   WallpaperPreset,
 } from "@/lib/tracex";
 import StudyPlanList from "@/components/StudyPlanList";
@@ -39,6 +41,7 @@ export type ActiveRoomInfo = {
 type Props = {
   roomCode: string;
   myUid: string;
+  tier: SubscriptionTier;
   micEligible18Plus: boolean;
   isSupreme: boolean;
   onLeave: () => void;
@@ -47,6 +50,7 @@ type Props = {
 export default function GroupRoomView({
   roomCode,
   myUid,
+  tier,
   micEligible18Plus,
   isSupreme,
   onLeave,
@@ -54,6 +58,7 @@ export default function GroupRoomView({
   const { toast } = useToast();
   const [room, setRoom] = useState<ActiveRoomInfo | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [dateLabel, setDateLabel] = useState("");
   const [sidebarTab, setSidebarTab] = useState<"participants" | "wallpapers" | "plan">("participants");
   const [goalInput, setGoalInput] = useState("");
   const [micOn, setMicOn] = useState(false);
@@ -61,6 +66,13 @@ export default function GroupRoomView({
   const [safetyFilter, setSafetyFilter] = useState(true);
 
   useEffect(() => {
+    setDateLabel(
+      new Intl.DateTimeFormat(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      }).format(new Date())
+    );
     const timer = window.setInterval(() => setElapsed((v) => v + 1), 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -69,6 +81,11 @@ export default function GroupRoomView({
     return onSnapshot(doc(db, "studyRooms", roomCode), (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
+      if (Array.isArray(d.blockedUsers) && d.blockedUsers.includes(myUid)) {
+        toast("You were removed from this room by the host.", "error");
+        onLeave();
+        return;
+      }
       setRoom({
         code: snap.id,
         name: String(d.name || "Study Room"),
@@ -80,8 +97,10 @@ export default function GroupRoomView({
         participants: Array.isArray(d.participants) ? d.participants : [],
         sharedGoals: Array.isArray(d.sharedGoals) ? d.sharedGoals : [],
       });
+    }, () => {
+      toast("Lost connection to room updates.", "error");
     });
-  }, [roomCode]);
+  }, [roomCode, myUid, onLeave, toast]);
 
   const isHost = room?.hostUid === myUid;
   const wallpaper: WallpaperPreset =
@@ -89,22 +108,40 @@ export default function GroupRoomView({
 
   async function toggleLock() {
     if (!room || !isHost) return;
-    await updateDoc(doc(db, "studyRooms", room.code), { locked: !room.locked });
-    toast(!room.locked ? "Room locked." : "Room unlocked.", "info");
+    try {
+      await updateDoc(doc(db, "studyRooms", room.code), { locked: !room.locked });
+      toast(!room.locked ? "Room locked." : "Room unlocked.", "info");
+    } catch {
+      toast("Could not update room lock.", "error");
+    }
   }
 
   async function changeWallpaper(id: string) {
     if (!room || !isHost) return;
-    await updateDoc(doc(db, "studyRooms", room.code), { wallpaper: id });
+    const target = APPROVED_WALLPAPERS.find((w) => w.id === id);
+    if (!target) return;
+    if (!canAccessTier(tier, target.tier)) {
+      toast(`${target.name} requires ${target.tier} tier.`, "error");
+      return;
+    }
+    try {
+      await updateDoc(doc(db, "studyRooms", room.code), { wallpaper: id });
+    } catch {
+      toast("Could not change wallpaper.", "error");
+    }
   }
 
   async function addGoal(event: React.FormEvent) {
     event.preventDefault();
     if (!room || !goalInput.trim()) return;
-    await updateDoc(doc(db, "studyRooms", room.code), {
-      sharedGoals: arrayUnion(goalInput.trim().slice(0, 120)),
-    });
-    setGoalInput("");
+    try {
+      await updateDoc(doc(db, "studyRooms", room.code), {
+        sharedGoals: arrayUnion(goalInput.trim().slice(0, 120)),
+      });
+      setGoalInput("");
+    } catch {
+      toast("Could not add shared goal.", "error");
+    }
   }
 
   async function toggleMic() {
@@ -151,7 +188,7 @@ export default function GroupRoomView({
         <div>
           <p className="font-mono text-lg font-semibold tabular-nums">{formatClockTimer(elapsed)}</p>
           <p className="text-[10px]" style={{ color: "var(--muted)" }}>
-            {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())} · Code: {roomCode}
+            {dateLabel ? `${dateLabel} · ` : ""}Code: {roomCode}
           </p>
         </div>
 
@@ -276,7 +313,7 @@ export default function GroupRoomView({
             {[
               { id: "participants", label: "People", icon: Users },
               { id: "wallpapers", label: "Space", icon: Palette },
-              { id: "plan", label: "Plan", icon: Ban },
+              { id: "plan", label: "Plan", icon: CalendarCheck },
             ].map(({ id, label, icon: Icon }) => (
               <button
                 key={id}

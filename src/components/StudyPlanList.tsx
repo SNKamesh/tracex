@@ -308,6 +308,8 @@ export default function StudyPlanList({ compact = false }: { compact?: boolean }
   }, []);
 
   useEffect(() => {
+    setError("");
+    setNotice("");
     if (!uid) {
       setItems([]);
       return;

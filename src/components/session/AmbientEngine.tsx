@@ -183,11 +183,15 @@ export default function AmbientEngine({ allowSupreme = false }: { allowSupreme?:
       gain.gain.setTargetAtTime(target, now, 0.12);
     });
 
+    if (volumes.eightd <= 0) {
+      if (pannerRef.current) pannerRef.current.pan.value = 0;
+      return;
+    }
+
     const tickPan = () => {
       if (pannerRef.current && ctxRef.current) {
         const depth = volumes.eightd / 100;
-        pannerRef.current.pan.value =
-          depth > 0 ? Math.sin(ctxRef.current.currentTime * 0.6) * depth : 0;
+        pannerRef.current.pan.value = Math.sin(ctxRef.current.currentTime * 0.6) * depth;
       }
       panRafRef.current = requestAnimationFrame(tickPan);
     };
@@ -197,6 +201,14 @@ export default function AmbientEngine({ allowSupreme = false }: { allowSupreme?:
       if (panRafRef.current) cancelAnimationFrame(panRafRef.current);
     };
   }, [playing, volumes, allowSupreme]);
+
+  function togglePlayback() {
+    if (!playing) {
+      const ctx = ensureGraph();
+      if (ctx) void ctx.resume();
+    }
+    setPlaying((p) => !p);
+  }
 
   useEffect(() => {
     return () => {
@@ -222,7 +234,7 @@ export default function AmbientEngine({ allowSupreme = false }: { allowSupreme?:
         </div>
         <button
           type="button"
-          onClick={() => setPlaying((p) => !p)}
+          onClick={togglePlayback}
           aria-pressed={playing}
           aria-label={playing ? "Mute focus audio" : "Play focus audio"}
           className="flex h-10 w-10 items-center justify-center rounded-xl border transition-colors hover:bg-[var(--surface-hover)]"

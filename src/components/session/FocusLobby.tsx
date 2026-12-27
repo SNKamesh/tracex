@@ -66,6 +66,7 @@ export default function FocusLobby() {
 
   // Join room state
   const [joinCode, setJoinCode] = useState("");
+  const [joinPassword, setJoinPassword] = useState("");
   const [publicRooms, setPublicRooms] = useState<PublicRoom[]>([]);
   const [activeGroupCode, setActiveGroupCode] = useState<string | null>(null);
 
@@ -110,7 +111,7 @@ export default function FocusLobby() {
               participantCount: Array.isArray(data.participants) ? data.participants.length : 0,
               maxParticipants: Number(data.maxParticipants) || 20,
               locked: Boolean(data.locked),
-              requiresPassword: Boolean(data.passwordHash),
+              requiresPassword: Boolean(data.passwordHash || data.requiresPassword),
             };
           })
         );
@@ -122,7 +123,7 @@ export default function FocusLobby() {
 
   async function handleCreateRoom(event: React.FormEvent) {
     event.preventDefault();
-    if (!uid) return;
+    if (!uid || !auth.currentUser) return;
     const cleanName = roomName.trim();
     if (!cleanName) {
       toast("Enter a session name.", "error");
@@ -131,9 +132,66 @@ export default function FocusLobby() {
 
     setCreating(true);
     try {
-      const code = Array.from({ length: 6 }, () =>
-        "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]
-      ).join("");
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000").replace(/\/+$/, "");
+      const token = await auth.currentUser.getIdToken();
+      let backendHandled = false;
+
+      try {
+        const res = await fetch(`${apiBase}/api/rooms`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            name: cleanName.slice(0, 80),
+            maxParticipants: Math.min(tierLimit, Math.max(2, maxParticipants)),
+            wallpaper: selectedWallpaper.id,
+            password: roomPassword.trim() || undefined,
+            isPublic: !roomPassword.trim(),
+            micEnabled,
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            room?: { code?: string; micRestrictedNotice?: string | null };
+          };
+          if (data.room?.code) {
+            if (data.room.micRestrictedNotice) toast(data.room.micRestrictedNotice, "info");
+            setActiveGroupCode(data.room.code);
+            backendHandled = true;
+          }
+        }
+      } catch {
+        // Backend offline; allow public-only Firestore fallback below.
+      }
+
+      if (backendHandled) return;
+
+      if (roomPassword.trim()) {
+        toast(
+          "Password-protected rooms require the TraceX backend (tracex-be /api/rooms) for scrypt password hashing.",
+          "error"
+        );
+        return;
+      }
+
+      let code = "";
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const candidate = Array.from({ length: 6 }, () =>
+          "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]
+        ).join("");
+        const existing = await getDoc(doc(db, "studyRooms", candidate));
+        if (!existing.exists()) {
+          code = candidate;
+          break;
+        }
+      }
+      if (!code) {
+        toast("Could not generate a unique room code. Please retry.", "error");
+        return;
+      }
 
       await setDoc(doc(db, "studyRooms", code), {
         code,
@@ -142,20 +200,18 @@ export default function FocusLobby() {
         hostName: userName,
         maxParticipants: Math.min(tierLimit, Math.max(2, maxParticipants)),
         wallpaper: selectedWallpaper.id,
-        isPublic: !roomPassword.trim(),
-        requiresPassword: Boolean(roomPassword.trim()),
+        isPublic: true,
+        requiresPassword: false,
         locked: false,
         micEnabled: micEnabled && micEligible,
         participants: [uid],
+        blockedUsers: [],
         sharedGoals: [],
         createdAt: Date.now(),
       });
 
       if (micEnabled && !micEligible) {
         toast("Microphone disabled until 18+ eligibility is verified in Settings.", "info");
-      }
-      if (roomPassword.trim()) {
-        toast("Note: For server-verified password hashing, configure tracex-be /api/rooms.", "info");
       }
       setActiveGroupCode(code);
     } catch (error) {
@@ -166,10 +222,40 @@ export default function FocusLobby() {
     }
   }
 
-  async function handleJoinRoom(codeToJoin: string) {
+  async function handleJoinRoom(codeToJoin: string, passwordOverride?: string) {
     const clean = codeToJoin.trim().toUpperCase();
-    if (!clean || !uid) return;
+    if (!clean || !uid || !auth.currentUser) return;
+    const pwd = passwordOverride ?? joinPassword;
+
     try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000").replace(/\/+$/, "");
+      const token = await auth.currentUser.getIdToken();
+      let handledByBackend = false;
+
+      try {
+        const res = await fetch(`${apiBase}/api/rooms/${encodeURIComponent(clean)}/join`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ password: pwd }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          handledByBackend = true;
+          setActiveGroupCode(clean);
+        } else if (res.status !== 503 && res.status !== 404) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          toast(err.error || "Could not join room.", "error");
+          return;
+        }
+      } catch {
+        // Fallback to direct Firestore for public rooms only.
+      }
+
+      if (handledByBackend) return;
+
       const ref = doc(db, "studyRooms", clean);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -177,6 +263,14 @@ export default function FocusLobby() {
         return;
       }
       const data = snap.data();
+      if (data.passwordHash || data.requiresPassword) {
+        toast("Password-protected rooms require the TraceX backend to verify passwords safely.", "error");
+        return;
+      }
+      if (Array.isArray(data.blockedUsers) && data.blockedUsers.includes(uid)) {
+        toast("You are blocked from this room.", "error");
+        return;
+      }
       const participants = Array.isArray(data.participants) ? data.participants : [];
       if (!participants.includes(uid) && data.locked) {
         toast("This room is locked by the host.", "error");
@@ -204,6 +298,7 @@ export default function FocusLobby() {
       <GroupRoomView
         roomCode={activeGroupCode}
         myUid={uid}
+        tier={tier}
         micEligible18Plus={micEligible}
         isSupreme={tier === "supreme"}
         onLeave={() => setActiveGroupCode(null)}
@@ -368,6 +463,13 @@ export default function FocusLobby() {
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                 placeholder="Enter 6-character code"
                 className="max-w-xs font-mono"
+              />
+              <Input
+                type="password"
+                value={joinPassword}
+                onChange={(e) => setJoinPassword(e.target.value)}
+                placeholder="Password (if protected)"
+                className="max-w-xs"
               />
               <Button onClick={() => void handleJoinRoom(joinCode)}>Join room</Button>
             </div>

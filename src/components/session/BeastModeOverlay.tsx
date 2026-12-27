@@ -33,9 +33,19 @@ export default function BeastModeOverlay({ allowed, onComplete }: Props) {
 
   const holdTimerRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const elapsedRef = useRef(0);
+  const remainingRef = useRef(0);
+  const attemptsRef = useRef<Array<{ at: string; reason: string }>>([]);
+  const finishingRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   function startBeastMode() {
     const total = minutes * 60;
+    elapsedRef.current = 0;
+    remainingRef.current = total;
+    attemptsRef.current = [];
+    finishingRef.current = false;
     setRemaining(total);
     setElapsed(0);
     setAttempts([]);
@@ -49,32 +59,35 @@ export default function BeastModeOverlay({ allowed, onComplete }: Props) {
   }
 
   function finishBeastMode() {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
     setActive(false);
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
-    const score = Math.max(0, Math.min(100, 100 - attempts.length * 8));
+    const finalElapsed = elapsedRef.current;
+    const finalAttempts = attemptsRef.current.length;
+    const score = Math.max(0, Math.min(100, 100 - finalAttempts * 8));
     const nextReport = {
-      durationSeconds: elapsed || minutes * 60,
-      attemptsBlocked: attempts.length,
+      durationSeconds: Math.max(1, finalElapsed),
+      attemptsBlocked: finalAttempts,
       focusScore: score,
     };
     setReport(nextReport);
-    onComplete(nextReport);
+    onCompleteRef.current(nextReport);
   }
 
   useEffect(() => {
     if (!active) return;
     const interval = window.setInterval(() => {
-      setElapsed((prev) => prev + 1);
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          finishBeastMode();
-          return 0;
-        }
-        return prev - 1;
-      });
+      elapsedRef.current += 1;
+      remainingRef.current = Math.max(0, remainingRef.current - 1);
+      setElapsed(elapsedRef.current);
+      setRemaining(remainingRef.current);
+      if (remainingRef.current === 0) {
+        window.clearInterval(interval);
+        finishBeastMode();
+      }
     }, 1000);
     return () => window.clearInterval(interval);
   }, [active]);
@@ -82,10 +95,9 @@ export default function BeastModeOverlay({ allowed, onComplete }: Props) {
   useEffect(() => {
     if (!active) return;
     const logAttempt = (reason: string) => {
-      setAttempts((prev) => [
-        { at: new Date().toLocaleTimeString(), reason },
-        ...prev.slice(0, 29),
-      ]);
+      const nextEntry = { at: new Date().toLocaleTimeString(), reason };
+      attemptsRef.current = [nextEntry, ...attemptsRef.current.slice(0, 29)];
+      setAttempts(attemptsRef.current);
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") logAttempt("Tab switch / minimized");

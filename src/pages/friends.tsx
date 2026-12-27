@@ -156,10 +156,11 @@ export default function Friends() {
   // Listen to my friend/request lists and subscribe to each friend's status properly keyed by UIDs.
   useEffect(() => {
     if (!myUid) return;
+    let active = true;
     let friendStatusUnsubs: Array<() => void> = [];
 
     const unsubMe = onSnapshot(doc(db, "users", myUid), async (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists() || !active) return;
       const data = snap.data() as Record<string, unknown>;
       const receivedUids = Array.isArray(data.receivedReqs)
         ? data.receivedReqs.filter((id): id is string => typeof id === "string")
@@ -170,6 +171,7 @@ export default function Friends() {
 
       try {
         const reqDocs = await Promise.all(receivedUids.map((uid) => getDoc(doc(db, "users", uid))));
+        if (!active) return;
         setRequests(
           reqDocs
             .filter((s) => s.exists())
@@ -184,6 +186,7 @@ export default function Friends() {
         );
 
         const friendDocs = await Promise.all(friendUids.map((uid) => getDoc(doc(db, "users", uid))));
+        if (!active) return;
         setFriends(
           friendDocs
             .filter((s) => s.exists())
@@ -203,7 +206,7 @@ export default function Friends() {
         friendStatusUnsubs.forEach((u) => u());
         friendStatusUnsubs = friendUids.map((fUid) =>
           onSnapshot(doc(db, "users", fUid), (fSnap) => {
-            if (!fSnap.exists()) return;
+            if (!fSnap.exists() || !active) return;
             const fd = fSnap.data() as Record<string, unknown>;
             const nextStatus = fd.hideOnlineStatus
               ? "Offline"
@@ -236,6 +239,7 @@ export default function Friends() {
         limit(10)
       ),
       (snap) => {
+        if (!active) return;
         setMotivations(
           snap.docs.map((d) => ({
             id: d.id,
@@ -249,6 +253,7 @@ export default function Friends() {
     );
 
     return () => {
+      active = false;
       unsubMe();
       unsubMotivations();
       friendStatusUnsubs.forEach((u) => u());

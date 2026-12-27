@@ -242,8 +242,12 @@ export default function ConverterPage() {
       const blob = xhr.response as Blob;
       const disposition = xhr.getResponseHeader("Content-Disposition") || "";
       const match = disposition.match(/filename="?([^";]+)"?/);
+      const fallbackExt =
+        to === "extract" || to === "split" ? "zip" : to === "merge" || to === "compress" ? "pdf" : to;
       const fallback =
-        files.length > 1 ? `tracex-${to}-files.zip` : `${files[0].name.replace(/\.[^.]+$/, "")}.${to}`;
+        files.length > 1
+          ? `tracex-${to}-files.zip`
+          : `${files[0].name.replace(/\.[^.]+$/, "")}.${fallbackExt}`;
       const downloadUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = downloadUrl;

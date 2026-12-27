@@ -292,10 +292,11 @@ export default function SignupClient() {
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (response.status === 503) {
         // Honest fallback when SMTP isn't configured: create account via Firebase Auth directly.
-        setOtpFallbackNotice(
+        const fallbackMsg =
           payload.error ||
-            "Email OTP SMTP is not configured on this server. Completing signup directly with Firebase Authentication."
-        );
+          "Email OTP SMTP is not configured. Completing signup with Firebase Authentication.";
+        setOtpFallbackNotice(fallbackMsg);
+        toast(fallbackMsg, "info");
         const cred = await createUserWithEmailAndPassword(auth, email, caPass);
         const token = await writeSession(cred.user.uid);
         startSessionWatcher(cred.user.uid, token);
@@ -385,6 +386,12 @@ export default function SignupClient() {
       setPhoneConfirmation(confirmation);
       toast("SMS verification code sent via Firebase Phone Auth.", "success");
     } catch (error) {
+      try {
+        recaptchaRef.current?.clear();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      recaptchaRef.current = null;
       setPhoneError(friendlyAuthError(error));
     } finally {
       setPhoneLoading(false);
@@ -454,21 +461,28 @@ export default function SignupClient() {
         tracexId = await allocateUniqueTraceXIdClient();
       }
 
+      const userRef = doc(db, "users", user.uid);
+      const existingSnap = await getDoc(userRef);
+      const existingData = existingSnap.exists() ? existingSnap.data() : null;
+      const finalTraceXId =
+        String(existingData?.tracexId || existingData?.traceId || "") ||
+        tracexId ||
+        (await allocateUniqueTraceXIdClient());
+
       await setDoc(
-        doc(db, "users", user.uid),
+        userRef,
         {
           uid: user.uid,
           name: trimmedName,
           studyType,
           email: user.email || "",
           phoneNumber: user.phoneNumber || "",
-          tracexId: tracexId || (await allocateUniqueTraceXIdClient()),
-          subscriptionTier: "freemium",
-          createdAt: Date.now(),
+          tracexId: finalTraceXId,
+          ...(!existingSnap.exists() ? { subscriptionTier: "freemium", createdAt: Date.now() } : {}),
         },
         { merge: true }
       );
-      setAssignedTraceXId(tracexId);
+      setAssignedTraceXId(finalTraceXId);
       setStep("safety");
     } catch (error) {
       setProfileError(friendlyAuthError(error));

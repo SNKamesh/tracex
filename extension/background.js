@@ -52,25 +52,33 @@ function readState(callback) {
   );
 }
 
+const recentBlocks = new Map();
+
 function evaluateAndBlock(tabId, url) {
   if (!url || !/^https?:\/\//i.test(url)) return;
   if (url.startsWith(chrome.runtime.getURL("blocked.html"))) return;
   if (isAllowedTraceXUrl(url)) return;
 
+  const host = normalizeHost(url);
+  if (!host) return;
+  const dedupKey = `${tabId}:${host}`;
+  const now = Date.now();
+  const lastBlockedAt = recentBlocks.get(dedupKey) || 0;
+  if (now - lastBlockedAt < 1500) return;
+
   readState((state) => {
     const timerActive = state.timerUntil > Date.now();
     const isListed = matchesBlockedSite(url, state.blockedSites);
-    const shouldBlock =
-      (isListed && (timerActive || state.blockedSites.length > 0)) ||
-      (state.beastMode && timerActive);
+    const shouldBlock = isListed || (state.beastMode && timerActive);
 
     if (shouldBlock) {
-      const nextCount = state.attemptsBlocked + 1;
-      chrome.storage.sync.set({ attemptsBlocked: nextCount });
+      recentBlocks.set(dedupKey, Date.now());
+      chrome.storage.sync.get(["attemptsBlocked"], (fresh) => {
+        const nextCount = (Number(fresh.attemptsBlocked) || 0) + 1;
+        chrome.storage.sync.set({ attemptsBlocked: nextCount });
+      });
       const target =
-        chrome.runtime.getURL("blocked.html") +
-        "?host=" +
-        encodeURIComponent(normalizeHost(url));
+        chrome.runtime.getURL("blocked.html") + "?host=" + encodeURIComponent(host);
       chrome.tabs.update(tabId, { url: target });
     }
   });

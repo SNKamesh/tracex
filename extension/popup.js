@@ -94,7 +94,7 @@ document.querySelectorAll(".chip").forEach((btn) => {
 
 beastToggle.onchange = () => {
   const timerActive = state.timerUntil > Date.now();
-  if (!beastToggle.checked && timerActive) {
+  if (!beastToggle.checked && state.beastMode && timerActive) {
     beastToggle.checked = true;
     return;
   }

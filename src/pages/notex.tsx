@@ -204,6 +204,7 @@ export default function NoteXPage() {
       const data = (await response.json()) as {
         success?: boolean;
         error?: string;
+        notice?: string;
         engine?: "groq" | "local-extractive";
         content?: string;
         structured?: unknown;
@@ -212,6 +213,10 @@ export default function NoteXPage() {
       if (!response.ok || !data.success) {
         setError(data.error || "NoteX could not process this input.");
         return;
+      }
+
+      if (data.notice) {
+        toast(data.notice, "info");
       }
 
       setEngine(data.engine || "local-extractive");

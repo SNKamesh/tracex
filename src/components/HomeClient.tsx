@@ -216,7 +216,10 @@ export default function HomeClient() {
     };
   }, [sessions]);
 
-  const greeting = useMemo(() => greetingByHour(new Date().getHours()), []);
+  const [greeting, setGreeting] = useState("Welcome back");
+  useEffect(() => {
+    setGreeting(greetingByHour(new Date().getHours()));
+  }, []);
   const tierSpec = SUBSCRIPTION_TIERS[profile.tier];
 
   async function handleCopyId() {

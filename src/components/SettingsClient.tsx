@@ -21,13 +21,16 @@ import {
 } from "lucide-react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
+  arrayRemove,
   collection,
   doc,
   getDoc,
   getDocs,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from "firebase/firestore";
 import AppShell from "@/components/AppShell";
@@ -112,7 +115,7 @@ export default function SettingsClient() {
   const [tier, setTier] = useState<SubscriptionTier>("freemium");
   const [hideOnline, setHideOnline] = useState(false);
   const [hideTraceXId, setHideTraceXId] = useState(false);
-  const [blockedCount, setBlockedCount] = useState(0);
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const [micEligible, setMicEligible] = useState(false);
   const [safetyFilter, setSafetyFilter] = useState(true);
   const [soloDefaultMinutes, setSoloDefaultMinutes] = useState(25);
@@ -148,7 +151,11 @@ export default function SettingsClient() {
         setHideOnline(Boolean(d.hideOnlineStatus));
         setHideTraceXId(Boolean(d.hideTraceXId));
         setMicEligible(Boolean(d.micEligible18Plus));
-        setBlockedCount(Array.isArray(d.blockedUsers) ? d.blockedUsers.length : 0);
+        setBlockedIds(
+          Array.isArray(d.blockedUsers)
+            ? d.blockedUsers.filter((id): id is string => typeof id === "string")
+            : []
+        );
         setSafetyFilter(d.safetyFilter !== false);
         setSoloDefaultMinutes(Number(d.soloDefaultMinutes) || 25);
         const prefs = (d.notificationPrefs || {}) as Record<string, boolean>;
@@ -301,7 +308,8 @@ export default function SettingsClient() {
         return;
       }
       const batch = writeBatch(db);
-      plans.slice(0, 50).forEach((plan, idx) => {
+      const toImport = plans.slice(0, 50);
+      toImport.forEach((plan, idx) => {
         const ref = doc(collection(db, "users", uid, "studyPlans"));
         batch.set(ref, {
           text: String(plan.text || "Restored task").slice(0, 200),
@@ -309,12 +317,31 @@ export default function SettingsClient() {
           dueDate: typeof plan.dueDate === "string" ? plan.dueDate : "",
           completed: Boolean(plan.completed),
           order: Date.now() + idx,
+          createdAt: serverTimestamp(),
         });
       });
       await batch.commit();
-      toast(`Restored ${Math.min(plans.length, 50)} study plan task(s).`, "success");
+      toast(
+        plans.length > 50
+          ? `Restored first 50 of ${plans.length} study plan tasks (batch safety limit).`
+          : `Restored ${toImport.length} study plan task(s).`,
+        "success"
+      );
     } catch {
       toast("Invalid backup JSON file.", "error");
+    }
+  }
+
+  async function unblockUser(targetUid: string) {
+    if (!uid) return;
+    try {
+      await updateDoc(doc(db, "users", uid), {
+        blockedUsers: arrayRemove(targetUid),
+      });
+      setBlockedIds((prev) => prev.filter((id) => id !== targetUid));
+      toast("User unblocked.", "success");
+    } catch {
+      toast("Could not unblock user.", "error");
     }
   }
 
@@ -467,9 +494,29 @@ export default function SettingsClient() {
             />
           </Row>
           <Row title="Blocked users" description="Users blocked from contacting you or sending friend requests.">
-            <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
-              <EyeOff size={13} className="mr-1 inline" /> {blockedCount} blocked
-            </span>
+            {blockedIds.length === 0 ? (
+              <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+                <EyeOff size={13} className="mr-1 inline" /> 0 blocked
+              </span>
+            ) : (
+              <div className="space-y-1.5">
+                {blockedIds.map((blockedUid) => (
+                  <div key={blockedUid} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate font-mono" style={{ color: "var(--muted)" }}>
+                      {blockedUid.slice(0, 12)}…
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void unblockUser(blockedUid)}
+                      className="font-semibold hover:underline"
+                      style={{ color: "var(--primary)" }}
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </Row>
         </Card>
 
