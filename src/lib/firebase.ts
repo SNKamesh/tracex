@@ -23,12 +23,12 @@ export const auth = getAuth(app);
 // Keep TraceX authentication for the current browser session only.
 // A browser restart will require the user to sign in again.
 // Refreshing/navigating within the same session remains authenticated.
-export const authPersistenceReady = setPersistence(
-  auth,
-  browserSessionPersistence
-).catch((error) => {
-  console.error("TraceX auth persistence setup failed:", error);
-  throw error;
-});
+export const authPersistenceReady: Promise<void> =
+  typeof window !== "undefined"
+    ? setPersistence(auth, browserSessionPersistence).catch((error) => {
+        console.error("TraceX auth persistence setup failed:", error);
+        throw error;
+      })
+    : Promise.resolve();
 
 export const db = getFirestore(app);

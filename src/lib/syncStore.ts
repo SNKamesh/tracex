@@ -1,69 +1,74 @@
-import { NextApiResponse } from "next"
+import { NextApiResponse } from "next";
 
 export type PlanItem = {
-  id: string
-  title: string
-  duration: string
-}
+  id: string;
+  title: string;
+  duration: string;
+};
 
 export type SyncState = {
-  studyPlan: PlanItem[]
-  theme: string
-  updatedAt: string
-}
+  studyPlan: PlanItem[];
+  theme: string;
+  updatedAt: string;
+};
 
-type Client = NextApiResponse
-
-type Store = {
-  state: SyncState
-  clients: Set<Client>
-}
+type UserBucket = {
+  state: SyncState;
+  clients: Set<NextApiResponse>;
+};
 
 const globalStore = globalThis as typeof globalThis & {
-  __tracexStore?: Store
-}
+  __tracexUserBuckets?: Map<string, UserBucket>;
+};
 
-const defaultState: SyncState = {
-  studyPlan: [
-    { id: "1", title: "Deep work: Algebra practice", duration: "60 min" },
-    { id: "2", title: "Quick review: Chemistry notes", duration: "25 min" },
-    { id: "3", title: "Mock test: Competitive set", duration: "45 min" }
-  ],
-  theme: "AMOLED Black",
-  updatedAt: new Date().toISOString()
-}
+const buckets: Map<string, UserBucket> =
+  globalStore.__tracexUserBuckets ?? new Map<string, UserBucket>();
+globalStore.__tracexUserBuckets = buckets;
 
-const store: Store =
-  globalStore.__tracexStore ?? {
-    state: defaultState,
-    clients: new Set()
+function getBucket(uid: string): UserBucket {
+  let bucket = buckets.get(uid);
+  if (!bucket) {
+    bucket = {
+      state: {
+        studyPlan: [],
+        theme: "amoled",
+        updatedAt: new Date().toISOString(),
+      },
+      clients: new Set(),
+    };
+    buckets.set(uid, bucket);
   }
-
-globalStore.__tracexStore = store
-
-export const getState = () => store.state
-
-export const updateState = (next: Partial<SyncState>) => {
-  store.state = { ...store.state, ...next, updatedAt: new Date().toISOString() }
-  broadcast(store.state)
-  return store.state
+  return bucket;
 }
 
-export const addClient = (res: Client) => {
-  store.clients.add(res)
-}
+export const getState = (uid: string): SyncState => getBucket(uid).state;
 
-export const removeClient = (res: Client) => {
-  store.clients.delete(res)
-}
+export const updateState = (uid: string, next: Partial<SyncState>): SyncState => {
+  const bucket = getBucket(uid);
+  bucket.state = {
+    ...bucket.state,
+    ...next,
+    updatedAt: new Date().toISOString(),
+  };
+  broadcast(bucket);
+  return bucket.state;
+};
 
-const broadcast = (state: SyncState) => {
-  const data = `data: ${JSON.stringify(state)}\n\n`
-  store.clients.forEach((client) => {
+export const addClient = (uid: string, res: NextApiResponse): void => {
+  getBucket(uid).clients.add(res);
+};
+
+export const removeClient = (uid: string, res: NextApiResponse): void => {
+  buckets.get(uid)?.clients.delete(res);
+};
+
+const broadcast = (bucket: UserBucket): void => {
+  const data = `data: ${JSON.stringify(bucket.state)}\n\n`;
+  bucket.clients.forEach((client) => {
     try {
-      client.write(data)
+      client.write(data);
     } catch {
-      store.clients.delete(client)
+      bucket.clients.delete(client);
     }
-  })
-}
+  });
+};

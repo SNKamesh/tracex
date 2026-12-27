@@ -1,92 +1,191 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Pause, Play, Square, Timer, EyeOff } from "lucide-react";
-import CameraEngine from "./CameraEngine";
-import MicroStrictTracker from "./MicroStrictTracker";
+import { Coffee, EyeOff, Pause, Play, Square, Timer } from "lucide-react";
 import AmbientEngine from "./AmbientEngine";
-import ImmersiveVirtualRoom from "./ImmersiveVirtualRoom";
+import BeastModeOverlay from "./BeastModeOverlay";
 import SessionSummary from "./SessionSummary";
+import StudyPlanList from "@/components/StudyPlanList";
+import { formatClockTimer, SubscriptionTier, WallpaperPreset } from "@/lib/tracex";
 
 interface Props {
-  world?: { id: string; name: string; description: string };
+  world: WallpaperPreset;
+  tier: SubscriptionTier;
+  onExit: () => void;
 }
 
-function formatTime(seconds: number) {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainder = seconds % 60;
-  return [hours, minutes, remainder].map((value) => String(value).padStart(2, "0")).join(":");
-}
-
-export default function FocusRoom({ world }: Props) {
+export default function FocusRoom({ world, tier, onExit }: Props) {
   const [running, setRunning] = useState(false);
+  const [deepWork, setDeepWork] = useState(true);
+  const [autoBreaks, setAutoBreaks] = useState(true);
+  const [onBreak, setOnBreak] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [interruptions, setInterruptions] = useState(0);
+  const [microBreakNotice, setMicroBreakNotice] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [sessionMode, setSessionMode] = useState<"solo" | "beast">("solo");
+  const [beastBlocked, setBeastBlocked] = useState(0);
 
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    const timer = window.setInterval(() => {
+      setSeconds((value) => {
+        const next = value + 1;
+        if (autoBreaks && next > 0 && next % 1500 === 0) {
+          setOnBreak(true);
+          setMicroBreakNotice(true);
+        }
+        return next;
+      });
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [running, autoBreaks]);
 
   useEffect(() => {
     const handleVisibility = () => {
-      if (running && document.visibilityState === "hidden") {
+      if (running && !onBreak && document.visibilityState === "hidden") {
         setInterruptions((value) => value + 1);
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [running]);
-
-  function endSession() {
-    setRunning(false);
-    setFinished(true);
-  }
-
-  function restartSession() {
-    setSeconds(0);
-    setInterruptions(0);
-    setRunning(false);
-    setFinished(false);
-  }
+  }, [running, onBreak]);
 
   if (finished) {
-    return <SessionSummary seconds={seconds} interruptions={interruptions} worldId={world?.id} worldName={world?.name} onRestart={restartSession} />;
+    return (
+      <SessionSummary
+        seconds={seconds}
+        interruptions={interruptions}
+        beastModeBlocked={beastBlocked}
+        mode={sessionMode}
+        worldId={world.id}
+        worldName={world.name}
+        onRestart={() => {
+          setSeconds(0);
+          setInterruptions(0);
+          setBeastBlocked(0);
+          setSessionMode("solo");
+          setRunning(false);
+          setFinished(false);
+          onExit();
+        }}
+      />
+    );
   }
 
+  const focusScore = Math.max(0, Math.min(100, 100 - interruptions * 6));
+
   return (
-    <div className="space-y-6">
-      <ImmersiveVirtualRoom world={world} />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-5">
-          <CameraEngine />
-          <section className="tx-card p-6 text-center sm:p-8">
-            <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
-              <Timer size={15} /> Personal focus timer
-            </div>
-            <h1 className="text-5xl font-semibold tracking-tight tabular-nums sm:text-7xl">{formatTime(seconds)}</h1>
-            <p className="mx-auto mt-3 max-w-md text-xs leading-relaxed sm:text-sm" style={{ color: "var(--muted)" }}>
-              Active time counts only while the timer is running. TraceX records tab-away events while this session is active.
+    <div className="space-y-5">
+      <div
+        className="relative overflow-hidden rounded-2xl border p-6 sm:p-8"
+        style={{
+          borderColor: "var(--border)",
+          background: `radial-gradient(circle at 80% 20%, ${world.accent}22, transparent 55%), linear-gradient(135deg, ${world.bgFrom}, ${world.bgTo})`,
+          color: "#F2F1EB",
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-400">
+              Solo focus space · {world.name}
             </p>
-            <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <button type="button" onClick={() => setRunning((value) => !value)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-7 text-sm font-semibold text-white transition-opacity hover:opacity-90" style={{ background: "var(--primary)" }}>
-                {running ? <Pause size={17} /> : <Play size={17} />}{running ? "Pause timer" : seconds > 0 ? "Resume timer" : "Start timer"}
-              </button>
-              <button type="button" onClick={endSession} disabled={seconds === 0} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-6 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: "var(--border)" }}>
-                <Square size={16} /> End session
-              </button>
-            </div>
-            <div className="mt-6 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
-              <EyeOff size={14} /> {interruptions} tab-away {interruptions === 1 ? "interruption" : "interruptions"} detected
-            </div>
-          </section>
+            <h2 className="mt-2 font-mono text-5xl font-semibold tabular-nums sm:text-6xl">
+              {formatClockTimer(seconds)}
+            </h2>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className="rounded-full border border-white/15 bg-black/30 px-3 py-1.5">
+              Focus score: {focusScore}
+            </span>
+            <span className="rounded-full border border-white/15 bg-black/30 px-3 py-1.5">
+              {onBreak ? "Break suggested" : deepWork ? "Deep Work" : "Standard"}
+            </span>
+          </div>
         </div>
+
+        <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setOnBreak(false);
+              setMicroBreakNotice(false);
+              setRunning((v) => !v);
+            }}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl px-6 text-xs font-semibold text-white"
+            style={{ background: "var(--primary)" }}
+          >
+            {running ? <Pause size={15} /> : <Play size={15} />}
+            {running ? "Pause" : seconds > 0 ? "Resume" : "Start focus"}
+          </button>
+          <button
+            type="button"
+            disabled={seconds === 0}
+            onClick={() => {
+              setRunning(false);
+              setFinished(true);
+            }}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 bg-black/30 px-5 text-xs font-semibold text-white disabled:opacity-40"
+          >
+            <Square size={14} /> End &amp; Save
+          </button>
+          <button
+            type="button"
+            onClick={onExit}
+            className="ml-auto text-xs text-neutral-300 hover:text-white"
+          >
+            Back to lobby
+          </button>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-4 text-[11px] text-neutral-300">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={deepWork} onChange={(e) => setDeepWork(e.target.checked)} className="accent-[var(--primary)]" />
+            Deep Work Mode
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={autoBreaks} onChange={(e) => setAutoBreaks(e.target.checked)} className="accent-[var(--primary)]" />
+            Auto micro-breaks (every 25m)
+          </label>
+          <span className="inline-flex items-center gap-1.5">
+            <EyeOff size={13} /> {interruptions} tab-away events
+          </span>
+        </div>
+
+        {microBreakNotice && (
+          <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-white/20 bg-black/40 px-4 py-2.5 text-xs">
+            <span className="flex items-center gap-2">
+              <Coffee size={14} style={{ color: "var(--primary)" }} />
+              25 minutes reached. Consider resting your eyes for 5 minutes.
+            </span>
+            <button type="button" onClick={() => setMicroBreakNotice(false)} className="underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="tx-card p-5">
+          <div className="mb-4 flex items-center gap-2">
+            <Timer size={16} style={{ color: "var(--primary)" }} />
+            <h3 className="text-sm font-semibold">Live Study Plan</h3>
+          </div>
+          <StudyPlanList compact />
+        </section>
+
         <div className="space-y-5">
-          <MicroStrictTracker />
-          <AmbientEngine />
+          <AmbientEngine allowSupreme={tier === "supreme"} />
+          <BeastModeOverlay
+            allowed={tier === "pro" || tier === "supreme"}
+            onComplete={(report) => {
+              setSessionMode("beast");
+              setSeconds(report.durationSeconds);
+              setBeastBlocked(report.attemptsBlocked);
+              setInterruptions((prev) => prev + report.attemptsBlocked);
+              setFinished(true);
+            }}
+          />
         </div>
       </div>
     </div>

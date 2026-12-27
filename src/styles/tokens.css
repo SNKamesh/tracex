@@ -104,15 +104,15 @@
 [data-theme="amoled"],
 .tracex-theme-amoled {
   color-scheme: dark;
-  --background: #050605;
-  --background-soft: #0C0E0B;
-  --surface: #10120F;
-  --surface-hover: #191C17;
-  --surface-solid: #141713;
-  --text: #F1F0E9;
+  --background: #000000;
+  --background-soft: #070707;
+  --surface: #0c0c0c;
+  --surface-hover: #151515;
+  --surface-solid: #111111;
+  --text: #F2F1EB;
   --text-soft: #C9CEC3;
-  --muted: #9AA295;
-  --border: #292E27;
+  --muted: #939B8E;
+  --border: #232622;
   --primary: #D17A55;
   --primary-hover: #E08C67;
   --accent: #A5B38D;

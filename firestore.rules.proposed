@@ -1,0 +1,134 @@
+rules_version = '2';
+
+// PROPOSED TraceX Firestore Security Rules — review carefully before deploying.
+// NOTE: Do NOT deploy blindly without testing against the Firebase Emulator Suite.
+// Admin SDK routes (/api/users/setup, /api/sessions, /api/blocker, tracex-be /api/friends, /api/rooms)
+// bypass these rules and enforce server-side checks.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isPaidTier(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.subscriptionTier in ['pro', 'supreme'];
+    }
+
+    // Users:
+    // - Owners can read their own profile.
+    // - Other signed-in users can read ONLY if not blocked and discovery isn't hidden
+    //   (recommended long-term: serve public profile lookups strictly via backend API).
+    // - Clients CANNOT self-promote subscriptionTier or modify another user's doc.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || (
+        isSignedIn() &&
+        resource.data.hideTraceXId != true &&
+        !(request.auth.uid in resource.data.get('blockedUsers', []))
+      );
+
+      allow create: if isOwner(uid) &&
+        request.resource.data.get('subscriptionTier', 'freemium') == 'freemium';
+
+      allow update: if isOwner(uid) &&
+        // Prevent client-side privilege escalation of subscriptionTier.
+        request.resource.data.get('subscriptionTier', 'freemium') ==
+          resource.data.get('subscriptionTier', 'freemium');
+
+      allow delete: if false;
+
+      // Private Study Plans (strictly owner-only)
+      match /studyPlans/{planId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Private Activity log (strictly owner-only)
+      match /activity/{entryId} {
+        allow read, create, delete: if isOwner(uid);
+        allow update: if false;
+      }
+
+      // Private Trash bin (strictly owner-only)
+      match /trash/{itemId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Private Settings (blocker Beast Mode gated by server-controlled subscriptionTier)
+      match /settings/blocker {
+        allow read: if isOwner(uid);
+        allow write: if isOwner(uid) && (
+          request.resource.data.get('beastMode', false) == false ||
+          isPaidTier(uid)
+        );
+      }
+
+      match /settings/{settingId} {
+        allow read, write: if isOwner(uid) && settingId != 'blocker';
+      }
+
+      // Motivation cards (owner reads/deletes; backend /api/friends/motivate writes)
+      match /motivations/{cardId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isSignedIn() &&
+          request.resource.data.fromUid == request.auth.uid &&
+          request.auth.uid in get(/databases/$(database)/documents/users/$(uid)).data.get('friends', []);
+        allow update: if false;
+      }
+    }
+
+    // Sessions collection currently holds:
+    // 1) Active auth session token doc at sessions/{uid}
+    // 2) Focus session history docs at sessions/{autoId} with userId field
+    // Recommended future migration: move auth session tokens to userSessions/{uid}.
+    match /sessions/{sessionId} {
+      allow read: if isSignedIn() && (
+        sessionId == request.auth.uid ||
+        resource.data.userId == request.auth.uid
+      );
+      allow create, update: if isSignedIn() && (
+        sessionId == request.auth.uid ||
+        request.resource.data.userId == request.auth.uid
+      );
+      allow delete: if isSignedIn() && (
+        sessionId == request.auth.uid ||
+        resource.data.userId == request.auth.uid
+      );
+    }
+
+    // Study Rooms:
+    // Password-protected room creation/join MUST go through tracex-be /api/rooms (Admin SDK).
+    match /studyRooms/{roomCode} {
+      allow read: if isSignedIn() && (
+        resource.data.isPublic == true ||
+        request.auth.uid in resource.data.get('participants', []) ||
+        resource.data.hostUid == request.auth.uid
+      );
+
+      // Direct client creation allowed ONLY for public unpassworded rooms.
+      allow create: if isSignedIn() &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.resource.data.isPublic == true &&
+        !('passwordHash' in request.resource.data);
+
+      allow update: if isSignedIn() && (
+        resource.data.hostUid == request.auth.uid ||
+        (
+          request.auth.uid in resource.data.get('participants', []) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sharedGoals', 'participants', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

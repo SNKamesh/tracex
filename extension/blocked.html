@@ -1,13 +1,25 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <title>Blocked</title>
+  <meta charset="utf-8" />
+  <title>Blocked by TraceX</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
-  <div class="center">
-    <h1>🚫 Blocked by TraceX</h1>
-    <p>This website is restricted to protect your focus.</p>
-  </div>
+<body class="blocked-body">
+  <main class="blocked-card">
+    <p class="eyebrow">TraceX Focus Protection</p>
+    <h1>Site blocked</h1>
+    <p id="hostText" class="meta">This website is currently restricted to protect your study session.</p>
+    <a class="cta" href="https://tracex-gdbl.vercel.app/home">Return to TraceX</a>
+  </main>
+  <script>
+    try {
+      const host = new URLSearchParams(window.location.search).get("host");
+      if (host) {
+        document.getElementById("hostText").textContent =
+          host + " is currently restricted to protect your focus session.";
+      }
+    } catch {}
+  </script>
 </body>
 </html>
