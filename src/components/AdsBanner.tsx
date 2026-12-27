@@ -1,145 +1,35 @@
 "use client";
 
-export default function AdsBanner({
-
-  visible = true,
-
-}: {
-
-  visible?: boolean;
-
-}) {
-
-
-if(!visible)
-
-return null;
-
-
-
-
-return(
-
-
-<div
-
-
-style={{
-
-
-background:
-
-"var(--surface)",
-
-
-borderColor:
-
-"var(--border)",
-
-
-color:
-
-"var(--muted)",
-
-
-boxShadow:
-
-"var(--shadow-sm)",
-
-
-}}
-
-
-className="
-
-
-my-4
-
-
-rounded-[var(--radius-md)]
-
-
-border
-
-
-px-4
-
-py-3
-
-
-text-center
-
-
-text-sm
-
-
-
-backdrop-blur-xl
-
-
-
-animate-[fadeIn_0.35s_ease]
-
-
-transition-all
-
-
-duration-300
-
-
-
-hover:-translate-y-[2px]
-
-
-"
-
->
-
-
-
-<span>
-
-
-🔔 Ads display only for Freemium users.
-
-
-{" "}
-
-
-<span
-
-
-style={{
-
-color:
-
-"var(--primary)"
-
-}}
-
-
-className="font-medium"
-
-
->
-
-
-Upgrade to remove ads.
-
-
-</span>
-
-
-
-</span>
-
-
-
-
-</div>
-
-
-);
-
-
+import Link from "next/link";
+import { Megaphone } from "lucide-react";
+
+export default function AdsBanner({ visible = true }: { visible?: boolean }) {
+  if (!visible) return null;
+
+  return (
+    <div
+      role="region"
+      aria-label="Freemium plan notice"
+      className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+      style={{
+        background: "var(--surface)",
+        borderColor: "var(--border)",
+        color: "var(--muted)",
+      }}
+    >
+      <span className="flex items-center gap-2">
+        <Megaphone size={14} style={{ color: "var(--primary)" }} />
+        <span>
+          Freemium tier is ad-eligible. Ad slots remain inactive until an ad network is configured.
+        </span>
+      </span>
+      <Link
+        href="/settings#subscription"
+        className="font-semibold hover:underline"
+        style={{ color: "var(--primary)" }}
+      >
+        View Pro &amp; Supreme plans
+      </Link>
+    </div>
+  );
 }

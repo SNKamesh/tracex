@@ -1,58 +1,408 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, Focus } from "lucide-react";
-import FocusWorldCard from "./FocusWorldCard";
-import FocusBoot from "./FocusBoot";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/router";
+import { ArrowRight, Focus, Lock, Plus, Users } from "lucide-react";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+import {
+  APPROVED_WALLPAPERS,
+  canAccessTier,
+  normalizeTier,
+  SUBSCRIPTION_TIERS,
+  SubscriptionTier,
+  WallpaperPreset,
+} from "@/lib/tracex";
+import Button from "@/components/Button";
+import Input from "@/components/Input";
+import { useToast } from "@/components/ToastProvider";
 import FocusRoom from "./FocusRoom";
+import GroupRoomView from "./GroupRoomView";
 
-const worlds = [
-  { id: "orbit", name: "Orbit Station", description: "Quiet, spacious ambience for long stretches of deep work." },
-  { id: "rain", name: "Neo Library", description: "A rainy reading-room atmosphere for calm, steady study." },
-  { id: "exam", name: "Exam Arena", description: "A minimal, focused setting for timed practice and revision." },
-  { id: "zen", name: "Zen Garden", description: "A softer environment for reflection and lighter tasks." },
-];
+type Tab = "solo" | "create" | "join";
+
+type PublicRoom = {
+  code: string;
+  name: string;
+  wallpaper: string;
+  hostName: string;
+  participantCount: number;
+  maxParticipants: number;
+  locked: boolean;
+  requiresPassword: boolean;
+};
 
 export default function FocusLobby() {
-  const [selected, setSelected] = useState(worlds[0]);
-  const [phase, setPhase] = useState<"lobby" | "boot" | "room">("lobby");
+  const router = useRouter();
+  const { toast } = useToast();
+  const [tab, setTab] = useState<Tab>("solo");
+  const [uid, setUid] = useState<string | null>(null);
+  const [userName, setUserName] = useState("Host");
+  const [tier, setTier] = useState<SubscriptionTier>("freemium");
+  const [micEligible, setMicEligible] = useState(false);
 
-  if (phase === "boot") return <FocusBoot onComplete={() => setPhase("room")} />;
-  if (phase === "room") return <FocusRoom world={selected} />;
+  // Solo state
+  const [selectedWallpaper, setSelectedWallpaper] = useState<WallpaperPreset>(APPROVED_WALLPAPERS[0]);
+  const [inSolo, setInSolo] = useState(false);
+
+  // Create room state
+  const [roomName, setRoomName] = useState("");
+  const [maxParticipants, setMaxParticipants] = useState(20);
+  const [roomPassword, setRoomPassword] = useState("");
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  // Join room state
+  const [joinCode, setJoinCode] = useState("");
+  const [publicRooms, setPublicRooms] = useState<PublicRoom[]>([]);
+  const [activeGroupCode, setActiveGroupCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    const qTab = router.query.tab;
+    if (qTab === "solo" || qTab === "create" || qTab === "join") setTab(qTab);
+    if (typeof router.query.code === "string") setJoinCode(router.query.code.toUpperCase());
+  }, [router.query]);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+      setUid(user.uid);
+      try {
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if (snap.exists()) {
+          const d = snap.data() as Record<string, unknown>;
+          const nextTier = normalizeTier(d.subscriptionTier);
+          setTier(nextTier);
+          setUserName(String(d.name || user.displayName || "Host"));
+          setMicEligible(Boolean(d.micEligible18Plus));
+          setMaxParticipants(SUBSCRIPTION_TIERS[nextTier].maxParticipants);
+        }
+      } catch {
+        // Ignore profile read failure.
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "join") return;
+    getDocs(query(collection(db, "studyRooms"), where("isPublic", "==", true), limit(20)))
+      .then((snap) => {
+        setPublicRooms(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              code: d.id,
+              name: String(data.name || "Study Room"),
+              wallpaper: String(data.wallpaper || "orbit"),
+              hostName: String(data.hostName || "Host"),
+              participantCount: Array.isArray(data.participants) ? data.participants.length : 0,
+              maxParticipants: Number(data.maxParticipants) || 20,
+              locked: Boolean(data.locked),
+              requiresPassword: Boolean(data.passwordHash),
+            };
+          })
+        );
+      })
+      .catch(() => {});
+  }, [tab]);
+
+  const tierLimit = SUBSCRIPTION_TIERS[tier].maxParticipants;
+
+  async function handleCreateRoom(event: React.FormEvent) {
+    event.preventDefault();
+    if (!uid) return;
+    const cleanName = roomName.trim();
+    if (!cleanName) {
+      toast("Enter a session name.", "error");
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const code = Array.from({ length: 6 }, () =>
+        "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]
+      ).join("");
+
+      await setDoc(doc(db, "studyRooms", code), {
+        code,
+        name: cleanName.slice(0, 80),
+        hostUid: uid,
+        hostName: userName,
+        maxParticipants: Math.min(tierLimit, Math.max(2, maxParticipants)),
+        wallpaper: selectedWallpaper.id,
+        isPublic: !roomPassword.trim(),
+        requiresPassword: Boolean(roomPassword.trim()),
+        locked: false,
+        micEnabled: micEnabled && micEligible,
+        participants: [uid],
+        sharedGoals: [],
+        createdAt: Date.now(),
+      });
+
+      if (micEnabled && !micEligible) {
+        toast("Microphone disabled until 18+ eligibility is verified in Settings.", "info");
+      }
+      if (roomPassword.trim()) {
+        toast("Note: For server-verified password hashing, configure tracex-be /api/rooms.", "info");
+      }
+      setActiveGroupCode(code);
+    } catch (error) {
+      console.error("Room creation error", error);
+      toast("Could not create study room.", "error");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleJoinRoom(codeToJoin: string) {
+    const clean = codeToJoin.trim().toUpperCase();
+    if (!clean || !uid) return;
+    try {
+      const ref = doc(db, "studyRooms", clean);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        toast("Room code not found.", "error");
+        return;
+      }
+      const data = snap.data();
+      const participants = Array.isArray(data.participants) ? data.participants : [];
+      if (!participants.includes(uid) && data.locked) {
+        toast("This room is locked by the host.", "error");
+        return;
+      }
+      if (!participants.includes(uid) && participants.length >= (Number(data.maxParticipants) || 20)) {
+        toast("This room is full.", "error");
+        return;
+      }
+      if (!participants.includes(uid)) {
+        await updateDoc(ref, { participants: arrayUnion(uid) });
+      }
+      setActiveGroupCode(clean);
+    } catch {
+      toast("Could not join study room.", "error");
+    }
+  }
+
+  if (inSolo) {
+    return <FocusRoom world={selectedWallpaper} tier={tier} onExit={() => setInSolo(false)} />;
+  }
+
+  if (activeGroupCode && uid) {
+    return (
+      <GroupRoomView
+        roomCode={activeGroupCode}
+        myUid={uid}
+        micEligible18Plus={micEligible}
+        isSupreme={tier === "supreme"}
+        onLeave={() => setActiveGroupCode(null)}
+      />
+    );
+  }
 
   return (
-    <div className="space-y-7">
-      <section className="relative overflow-hidden rounded-[20px] border p-6 sm:p-8" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-        <div className="relative z-10 max-w-2xl">
-          <p className="tx-eyebrow">Focus spaces</p>
-          <h1 className="mt-3 text-[30px] font-semibold leading-tight tracking-[-.05em] sm:text-[40px]">Choose the atmosphere. Then get to work.</h1>
-          <p className="mt-3 max-w-xl text-[13px] leading-6" style={{ color: "var(--muted)" }}>Pick a visual environment to make your study session feel intentional. These are personal ambience presets, not live public rooms.</p>
-        </div>
-        <div className="pointer-events-none absolute -right-12 -top-20 hidden h-64 w-64 rounded-full border opacity-25 sm:block" style={{ borderColor: "var(--accent)" }}>
-          <div className="absolute inset-7 rounded-full border" style={{ borderColor: "var(--primary)" }} />
-          <div className="absolute inset-14 rounded-full border" style={{ borderColor: "var(--accent)" }} />
-        </div>
-      </section>
+    <div className="space-y-6">
+      <div
+        className="flex flex-wrap gap-2 rounded-2xl border p-1.5"
+        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+        role="tablist"
+      >
+        {[
+          { id: "solo", label: "Solo Session", icon: Focus },
+          { id: "create", label: "Create Session", icon: Plus },
+          { id: "join", label: "Join Session", icon: Users },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id as Tab)}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors"
+            style={{
+              background: tab === id
+                ? "color-mix(in srgb, var(--primary), transparent 88%)"
+                : "transparent",
+              color: tab === id ? "var(--primary)" : "var(--muted)",
+            }}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
 
-      <section>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div><h2 className="text-[16px] font-semibold">Select a focus space</h2><p className="mt-1 text-[11px]" style={{ color: "var(--muted)" }}>Choose one of four environments.</p></div>
-          <span className="tx-eyebrow">01 / 04</span>
-        </div>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {worlds.map((world) => (
-            <FocusWorldCard key={world.id} {...world} active={selected.id === world.id} onClick={() => setSelected(world)} />
-          ))}
-        </div>
-      </section>
+      {tab === "solo" && (
+        <div className="space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {APPROVED_WALLPAPERS.map((wp) => {
+              const unlocked = canAccessTier(tier, wp.tier);
+              const active = selectedWallpaper.id === wp.id;
+              return (
+                <button
+                  key={wp.id}
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={() => setSelectedWallpaper(wp)}
+                  className="overflow-hidden rounded-2xl border p-4 text-left transition-colors disabled:opacity-55"
+                  style={{
+                    borderColor: active ? "var(--primary)" : "var(--border)",
+                    background: `radial-gradient(circle at 80% 20%, ${wp.accent}24, transparent 58%), linear-gradient(135deg, ${wp.bgFrom}, ${wp.bgTo})`,
+                    color: "#F2F1EB",
+                  }}
+                >
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-neutral-300">
+                    <span>{wp.tier}</span>
+                    {!unlocked && <Lock size={12} />}
+                  </div>
+                  <p className="mt-5 text-sm font-semibold">{wp.name}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-neutral-300">
+                    {wp.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
 
-      <section className="flex flex-col gap-4 rounded-[18px] border p-5 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: "var(--border)", background: "var(--background-soft)" }}>
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ color: "var(--primary)", background: "var(--surface)" }}><Focus size={19} /></span>
-          <div><p className="tx-eyebrow">Selected environment</p><h3 className="mt-1 text-[17px] font-semibold">{selected.name}</h3><p className="mt-1 text-[12px]" style={{ color: "var(--muted)" }}>{selected.description}</p></div>
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-5"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          >
+            <div>
+              <p className="text-xs" style={{ color: "var(--muted)" }}>Selected approved preset</p>
+              <p className="mt-0.5 text-base font-semibold">{selectedWallpaper.name}</p>
+            </div>
+            <Button onClick={() => setInSolo(true)}>
+              Start Solo Session <ArrowRight size={15} />
+            </Button>
+          </div>
         </div>
-        <button type="button" onClick={() => setPhase("boot")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90" style={{ background: "var(--primary)" }}>Start focus session <ArrowRight size={16} /></button>
-      </section>
+      )}
+
+      {tab === "create" && (
+        <form
+          onSubmit={handleCreateRoom}
+          className="tx-card max-w-xl space-y-4 p-6"
+        >
+          <div>
+            <h2 className="text-base font-semibold">Create a group study session</h2>
+            <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
+              Your {SUBSCRIPTION_TIERS[tier].name} plan allows up to {tierLimit} participants per room.
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium" htmlFor="room-name">Session name</label>
+            <Input
+              id="room-name"
+              placeholder="Morning Calculus Sprint"
+              value={roomName}
+              onChange={(e) => setRoomName(e.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium" htmlFor="room-max">
+                Max participants (2–{tierLimit})
+              </label>
+              <Input
+                id="room-max"
+                type="number"
+                min={2}
+                max={tierLimit}
+                value={maxParticipants}
+                onChange={(e) => setMaxParticipants(Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium" htmlFor="room-pass">
+                Password (optional)
+              </label>
+              <Input
+                id="room-pass"
+                type="password"
+                placeholder="Leave blank for public room"
+                value={roomPassword}
+                onChange={(e) => setRoomPassword(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs">
+            <input
+              type="checkbox"
+              checked={micEnabled}
+              onChange={(e) => setMicEnabled(e.target.checked)}
+              className="accent-[var(--primary)]"
+            />
+            <span>
+              Allow microphone (requires strict 18+ eligibility — currently{" "}
+              {micEligible ? "verified" : "not verified"})
+            </span>
+          </label>
+
+          <Button type="submit" disabled={creating}>
+            {creating ? "Creating room..." : "Create & Enter Room"}
+          </Button>
+        </form>
+      )}
+
+      {tab === "join" && (
+        <div className="space-y-5">
+          <div className="tx-card p-5">
+            <p className="text-sm font-semibold">Join by session code</p>
+            <div className="mt-3 flex flex-wrap gap-2.5">
+              <Input
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                placeholder="Enter 6-character code"
+                className="max-w-xs font-mono"
+              />
+              <Button onClick={() => void handleJoinRoom(joinCode)}>Join room</Button>
+            </div>
+          </div>
+
+          <div className="tx-card p-5">
+            <p className="text-sm font-semibold">Public rooms</p>
+            {publicRooms.length === 0 ? (
+              <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
+                No public study rooms are active right now. Create one to get started.
+              </p>
+            ) : (
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                {publicRooms.map((room) => (
+                  <div
+                    key={room.code}
+                    className="flex items-center justify-between gap-3 rounded-xl border p-4"
+                    style={{ borderColor: "var(--border)", background: "var(--background-soft)" }}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{room.name}</p>
+                      <p className="text-[11px]" style={{ color: "var(--muted)" }}>
+                        {room.hostName} · {room.participantCount}/{room.maxParticipants} · Code: {room.code}
+                      </p>
+                    </div>
+                    <Button variant="secondary" onClick={() => void handleJoinRoom(room.code)}>
+                      Join
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "TraceX Website Blocker",
-  "version": "1.1",
-  "description": "Blocks distracting websites and syncs the blocked-site list with TraceX.",
-  "permissions": ["tabs", "storage", "webNavigation"],
+  "version": "1.2.0",
+  "description": "Blocks distracting websites with timer-based locks and syncs state with TraceX.",
+  "permissions": ["tabs", "storage", "webNavigation", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
-      "matches": ["https://tracex-gdbl.vercel.app/*"],
+      "matches": ["https://tracex-gdbl.vercel.app/*", "http://localhost:3000/*"],
       "js": ["content.js"],
       "run_at": "document_start"
     }

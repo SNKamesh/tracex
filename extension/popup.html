@@ -1,22 +1,47 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+  <meta charset="utf-8" />
   <title>TraceX Blocker</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <h2>TraceX Blocker</h2>
+  <header class="header">
+    <span class="brand">Trace<span class="accent">X</span></span>
+    <span id="statusBadge" class="badge">Ready</span>
+  </header>
 
-  <input id="siteInput" placeholder="example.com" />
-  <button id="addBtn">Add to Block List</button>
+  <form id="addForm" class="row">
+    <input id="siteInput" type="text" placeholder="youtube.com" autocomplete="off" />
+    <button type="submit">Add</button>
+  </form>
 
-  <h3>Blocked Sites</h3>
-  <ul id="siteList"></ul>
+  <div class="section">
+    <p class="label">Timer lock</p>
+    <div class="timer-grid">
+      <button type="button" data-mins="15" class="chip">15m</button>
+      <button type="button" data-mins="30" class="chip">30m</button>
+      <button type="button" data-mins="60" class="chip">60m</button>
+    </div>
+    <p id="timerText" class="meta"></p>
+  </div>
 
-  <label>
-    <input type="checkbox" id="beastToggle" />
-    Beast Mode
-  </label>
+  <div class="section">
+    <label class="toggle">
+      <input type="checkbox" id="beastToggle" />
+      <span>Beast Mode lock</span>
+    </label>
+  </div>
+
+  <div class="section">
+    <p class="label">Blocked sites</p>
+    <ul id="siteList"></ul>
+  </div>
+
+  <footer class="meta">
+    Attempts blocked: <strong id="attemptCount">0</strong>
+    <div id="incognitoNote"></div>
+  </footer>
 
   <script src="popup.js"></script>
 </body>

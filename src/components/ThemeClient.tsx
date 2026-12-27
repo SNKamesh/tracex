@@ -1,91 +1,63 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/router";
+import { doc, updateDoc } from "firebase/firestore";
 import Button from "./Button";
 import ThemePreview from "./ThemePreview";
+import { auth, db } from "@/lib/firebase";
+import { Theme, THEME_STORAGE_KEY, useTheme } from "@/context/ThemeProvider";
 
-// ─── IMPORT FROM YOUR CENTRAL FILE ──────────────────────────────────
-// This prevents the "Firebase App [DEFAULT] already exists" error.
-import { auth, db } from "@/lib/firebase"; 
-import { doc, updateDoc } from "firebase/firestore";
-
-const THEME_KEY = "tracex:theme";
-
-const themes = [
-  { name: "AMOLED", key: "amoled", description: "Near-black surfaces with warm, low-glare accents.", bg: "#050605" },
+const themes: Array<{ name: string; key: Theme; description: string; bg: string }> = [
+  { name: "AMOLED", key: "amoled", description: "True #000000 black with warm, low-glare surfaces.", bg: "#000000" },
   { name: "Dark", key: "dark", description: "Warm charcoal for comfortable everyday study.", bg: "#171916" },
   { name: "Light", key: "light", description: "Soft paper tones with clear, readable contrast.", bg: "#F4F2EC" },
 ];
 
-function applyTheme(themeKey: string) {
-  document.documentElement.dataset.theme = themeKey;
-  document.documentElement.style.colorScheme = themeKey === "light" ? "light" : "dark";
-  document.body.classList.remove("tracex-theme-amoled", "tracex-theme-dark", "tracex-theme-light");
-  document.body.classList.add(`tracex-theme-${themeKey}`);
-  window.dispatchEvent(new CustomEvent("tracex-theme-change", { detail: themeKey }));
-}
-
 export default function ThemeClient() {
   const router = useRouter();
-  const [selected, setSelected] = useState("amoled");
+  const { theme: selected, setTheme } = useTheme();
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem(THEME_KEY) || "amoled";
-    setSelected(saved);
-    applyTheme(saved);
-  }, []);
 
   const currentTheme = themes.find((t) => t.key === selected) || themes[0];
   const isLight = selected === "light";
-  const textColor = isLight ? "#0f172a" : "#f8fafc";
-  const subColor  = isLight ? "#475569" : "#94a3b8";
-
-  function chooseTheme(themeKey: string) {
-    setSelected(themeKey);
-    // We still save to localStorage for an instant visual update
-    localStorage.setItem(THEME_KEY, themeKey);
-    applyTheme(themeKey);
-  }
+  const textColor = isLight ? "#242820" : "#F2F1EB";
+  const subColor = isLight ? "#5E655A" : "#9AA295";
 
   async function applyThemeAndContinue() {
     setLoading(true);
     try {
       const user = auth.currentUser;
       if (user) {
-        // SAVE TO CLOUD: This ensures the Chrome Extension knows your preference.
-        const userRef = doc(db, "users", user.uid);
-        await updateDoc(userRef, {
-          theme: selected
-        });
+        await updateDoc(doc(db, "users", user.uid), { theme: selected });
       }
-      
-      localStorage.setItem(THEME_KEY, selected);
-      applyTheme(selected);
-      router.push("/home");
+      localStorage.setItem(THEME_STORAGE_KEY, selected);
+      await router.push("/home");
     } catch (error) {
       console.error("Error saving theme to cloud:", error);
-      // Even if the cloud save fails, we let the user into the home page.
-      router.push("/home");
+      await router.push("/home");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      backgroundColor: currentTheme.bg,
-      color: textColor,
-      transition: "background-color 0.3s, color 0.3s",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      padding: "36px 16px",
-    }}>
+    <div
+      style={{
+        minHeight: "100vh",
+        backgroundColor: currentTheme.bg,
+        color: textColor,
+        transition: "background-color 0.25s, color 0.25s",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "36px 16px",
+      }}
+    >
       <div style={{ width: "100%", maxWidth: "900px" }}>
-        <p style={{ textAlign: "center", fontSize: "11px", fontWeight: 700, letterSpacing: ".16em", textTransform: "uppercase", color: subColor, marginBottom: "10px" }}>Appearance</p>
+        <p style={{ textAlign: "center", fontSize: "11px", fontWeight: 700, letterSpacing: ".16em", textTransform: "uppercase", color: subColor, marginBottom: "10px" }}>
+          Appearance
+        </p>
         <h1 style={{ textAlign: "center", fontSize: "32px", fontWeight: 650, letterSpacing: "-.04em", marginBottom: "8px" }}>
           Make TraceX feel like yours.
         </h1>
@@ -94,19 +66,20 @@ export default function ThemeClient() {
         </p>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "16px" }}>
-          {themes.map((theme) => (
+          {themes.map((themeOption) => (
             <button
-              key={theme.key}
-              onClick={() => chooseTheme(theme.key)}
+              key={themeOption.key}
+              type="button"
+              onClick={() => setTheme(themeOption.key)}
               style={{ textAlign: "left", background: "none", border: "none", cursor: "pointer", padding: 0 }}
             >
-              <ThemePreview theme={theme} selected={selected === theme.key} isLight={isLight} />
+              <ThemePreview theme={themeOption} selected={selected === themeOption.key} isLight={isLight} />
             </button>
           ))}
         </div>
 
         <div style={{ display: "flex", justifyContent: "center", marginTop: "32px" }}>
-          <Button onClick={applyThemeAndContinue} disabled={loading}>
+          <Button onClick={() => void applyThemeAndContinue()} disabled={loading}>
             {loading ? "Saving Theme..." : "Continue to Home"}
           </Button>
         </div>

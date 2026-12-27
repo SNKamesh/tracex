@@ -1,5 +1,6 @@
-// The bridge is intentionally enabled only on the TraceX production website.
-if (window.location.hostname === "tracex-gdbl.vercel.app") {
+const allowedHosts = new Set(["tracex-gdbl.vercel.app", "localhost", "127.0.0.1"]);
+
+if (allowedHosts.has(window.location.hostname)) {
   const bridgeSource = "tracex-web";
 
   window.addEventListener("message", (event) => {
@@ -10,17 +11,26 @@ if (window.location.hostname === "tracex-gdbl.vercel.app") {
     if (message.type === "GET_BLOCKER_STATE") {
       chrome.runtime.sendMessage({ type: "TRACEX_GET_BLOCKER_STATE" }, (state) => {
         if (chrome.runtime.lastError) return;
-        window.postMessage({ source: "tracex-extension", type: "BLOCKER_STATE", state }, window.location.origin);
+        window.postMessage(
+          { source: "tracex-extension", type: "BLOCKER_STATE", state },
+          window.location.origin
+        );
       });
     }
 
     if (message.type === "SET_BLOCKER_STATE") {
-      chrome.runtime.sendMessage({ type: "TRACEX_SET_BLOCKER_STATE", state: message.state }, (result) => {
-        if (chrome.runtime.lastError) return;
-        if (result?.success) {
-          window.postMessage({ source: "tracex-extension", type: "SYNC_SAVED" }, window.location.origin);
+      chrome.runtime.sendMessage(
+        { type: "TRACEX_SET_BLOCKER_STATE", state: message.state },
+        (result) => {
+          if (chrome.runtime.lastError) return;
+          if (result?.success) {
+            window.postMessage(
+              { source: "tracex-extension", type: "SYNC_SAVED" },
+              window.location.origin
+            );
+          }
         }
-      });
+      );
     }
   });
 

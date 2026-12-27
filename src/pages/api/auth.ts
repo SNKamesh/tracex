@@ -1,28 +1,28 @@
+import crypto from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
+import { checkInMemoryRateLimit } from "@/lib/security";
 
-type SuccessResponse = {
-  status: "ok";
-  message: string;
-};
-
-type ErrorResponse = {
-  error: string;
-};
-
-type OtpRecord = {
-  code: string;
-  expiresAt: number;
-};
+type SuccessResponse = { status: "ok"; message: string };
+type ErrorResponse = { error: string };
+type OtpRecord = { hash: string; salt: string; expiresAt: number; attempts: number };
 
 const OTP_TTL_MS = 5 * 60 * 1000;
+const MAX_ATTEMPTS = 5;
 const otpStore = new Map<string, OtpRecord>();
 
 function otpKey(channel: "phone" | "email", target: string) {
   return `${channel}:${target.trim().toLowerCase()}`;
 }
 
-function makeOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+function hashOtp(code: string, salt: string) {
+  return crypto.createHmac("sha256", salt).update(code).digest("hex");
+}
+
+function timingSafeHexEqual(a: string, b: string) {
+  const bufA = Buffer.from(a, "hex");
+  const bufB = Buffer.from(b, "hex");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 async function sendSmsOtp(phone: string, code: string) {
@@ -34,7 +34,7 @@ async function sendSmsOtp(phone: string, code: string) {
     return {
       sent: false,
       message:
-        "SMS service is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.",
+        "SMS service is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER, or use Firebase Phone Authentication.",
     };
   }
 
@@ -53,98 +53,112 @@ async function sendSmsOtp(phone: string, code: string) {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body,
-    },
+    }
   );
 
   if (!response.ok) {
-    const text = await response.text();
-    return { sent: false, message: `Failed to send SMS OTP (${response.status}): ${text}` };
+    console.error("Twilio OTP delivery failed with status:", response.status);
+    return { sent: false, message: "Failed to send SMS OTP. Please verify the phone number." };
   }
 
-  return { sent: true, message: "OTP sent successfully" };
+  return { sent: true, message: "OTP sent successfully." };
 }
 
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<SuccessResponse | ErrorResponse>,
+  res: NextApiResponse<SuccessResponse | ErrorResponse>
 ) {
   if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Method not allowed." });
   }
 
-  const { action, channel, target, otp } = req.body as {
+  const { action, channel, target, otp } = (req.body || {}) as {
     action?: "send_otp" | "verify_otp";
     channel?: "phone" | "email";
     target?: string;
     otp?: string;
   };
 
-  if (!action || !channel || !target) {
-    res.status(400).json({ error: "Missing action, channel or target" });
-    return;
+  if (!action || !channel || !target || typeof target !== "string") {
+    return res.status(400).json({ error: "Missing action, channel or target." });
   }
 
-  if (!["phone", "email"].includes(channel)) {
-    res.status(400).json({ error: "Unsupported channel" });
-    return;
+  if (channel !== "phone" && channel !== "email") {
+    return res.status(400).json({ error: "Unsupported channel." });
   }
 
-  const key = otpKey(channel, target);
+  const cleanTarget = target.trim();
+  if (channel === "phone" && !/^\+[1-9]\d{6,14}$/.test(cleanTarget)) {
+    return res.status(400).json({ error: "Enter a valid E.164 phone number (e.g. +919876543210)." });
+  }
+
+  const key = otpKey(channel, cleanTarget);
+  const limit = checkInMemoryRateLimit(`auth-otp:${key}:${action}`, 6, 5 * 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSeconds));
+    return res.status(429).json({ error: "Too many OTP attempts. Please try again later." });
+  }
 
   if (action === "send_otp") {
-    const code = makeOtp();
-    otpStore.set(key, { code, expiresAt: Date.now() + OTP_TTL_MS });
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString("hex");
+    otpStore.set(key, {
+      hash: hashOtp(code, salt),
+      salt,
+      expiresAt: Date.now() + OTP_TTL_MS,
+      attempts: 0,
+    });
 
     if (channel === "phone") {
       try {
-        const smsResult = await sendSmsOtp(target, code);
+        const smsResult = await sendSmsOtp(cleanTarget, code);
         if (!smsResult.sent) {
-          res.status(503).json({ error: smsResult.message });
-          return;
+          otpStore.delete(key);
+          return res.status(503).json({ error: smsResult.message });
         }
-      } catch (error) {
-        res.status(500).json({ error: "Unexpected SMS provider error" });
-        return;
+      } catch {
+        otpStore.delete(key);
+        return res.status(500).json({ error: "Unexpected SMS provider error." });
       }
+      return res.status(200).json({ status: "ok", message: "OTP sent." });
     }
 
-    if (process.env.NODE_ENV !== "production") {
-      // Helpful for local testing until a real SMS/email provider is configured.
-      console.info(`[traceX otp] ${channel}:${target} -> ${code}`);
-    }
-
-    res.status(200).json({ status: "ok", message: "OTP sent" });
-    return;
+    otpStore.delete(key);
+    return res.status(400).json({
+      error: "Use /api/send-otp for email verification codes.",
+    });
   }
 
   if (action === "verify_otp") {
-    if (!otp) {
-      res.status(400).json({ error: "OTP is required" });
-      return;
+    if (!otp || !/^\d{6}$/.test(String(otp).trim())) {
+      return res.status(400).json({ error: "Valid 6-digit OTP is required." });
     }
 
     const record = otpStore.get(key);
     if (!record) {
-      res.status(400).json({ error: "No OTP request found. Please request OTP first." });
-      return;
+      return res.status(400).json({ error: "No OTP request found. Please request OTP first." });
     }
 
     if (Date.now() > record.expiresAt) {
       otpStore.delete(key);
-      res.status(400).json({ error: "OTP expired. Please request a new OTP." });
-      return;
+      return res.status(400).json({ error: "OTP expired. Please request a new OTP." });
     }
 
-    if (record.code !== otp) {
-      res.status(400).json({ error: "Invalid OTP" });
-      return;
+    if (record.attempts >= MAX_ATTEMPTS) {
+      otpStore.delete(key);
+      return res.status(429).json({ error: "Too many invalid attempts. Request a new OTP." });
+    }
+
+    const candidate = hashOtp(String(otp).trim(), record.salt);
+    if (!timingSafeHexEqual(candidate, record.hash)) {
+      record.attempts += 1;
+      return res.status(400).json({ error: "Invalid OTP." });
     }
 
     otpStore.delete(key);
-    res.status(200).json({ status: "ok", message: "OTP verified" });
-    return;
+    return res.status(200).json({ status: "ok", message: "OTP verified." });
   }
 
-  res.status(400).json({ error: "Unsupported action" });
+  return res.status(400).json({ error: "Unsupported action." });
 }
